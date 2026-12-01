@@ -11,6 +11,7 @@ import type {
   RuleFiring,
   RulesView,
 } from "@glasspod/protocol";
+import type { Clock } from "./clock.js";
 import type { ClusterState } from "./cluster.js";
 import type { AppStates } from "./pods.js";
 import { podKey } from "./pod-key.js";
@@ -33,7 +34,8 @@ export interface PodFeedOptions {
   outliers?: { get(pod: PodRef): readonly PodOutlier[] };
   // 자동 규칙 보기입니다(RuleEngine, docs/guides/T28.md 결정 18). 바뀐 주기에만 changes.rules로 보냅니다.
   rules?: { view(): RulesView };
-  now?: () => number;
+  // apps와 같은 시계여야 합니다(docs/guides/T35.md 결정 7).
+  clock: Clock;
 }
 
 interface Tracked<T> {
@@ -59,7 +61,7 @@ export class PodFeed {
   private readonly freshMs: number;
   private readonly outliers: PodFeedOptions["outliers"];
   private readonly rules: PodFeedOptions["rules"];
-  private readonly now: () => number;
+  private readonly clock: Clock;
   // 앞 주기 뒤에 끝난 조치입니다. 다음 refresh의 changes에 넣고 비웁니다.
   private pendingActions: ActionItem[] = [];
   // 앞 주기 뒤에 남긴 규칙 기록입니다. 다음 refresh의 changes에 넣고 비웁니다.
@@ -80,9 +82,9 @@ export class PodFeed {
     this.freshMs = stallLimitMs(options.metricsIntervalMs);
     this.outliers = options.outliers;
     this.rules = options.rules;
-    this.now = options.now ?? Date.now;
+    this.clock = options.clock;
     this.namespaces = [...this.watched];
-    this.serverTime = this.now();
+    this.serverTime = this.clock.wall();
   }
 
   // 끝난 조치를 다음 판단 주기의 changes로 보내도록 넣어 둡니다.
@@ -97,7 +99,8 @@ export class PodFeed {
 
   // 판단(StatusMonitor.evaluate) 바로 뒤에 부릅니다. statusChanges는 evaluate가 돌려준 판단 변화입니다.
   refresh(statusChanges: readonly StatusChangeRecord[] = []): PodListChanges {
-    const now = this.now();
+    const now = this.clock.wall();
+    const steadyNow = this.clock.steady();
     this.serverTime = now;
 
     const nextPods = new Map<string, Tracked<PodItem>>();
@@ -109,7 +112,7 @@ export class PodFeed {
         entry,
         this.cluster.pods.get(entry.pod.namespace, entry.pod.name),
         this.apps.get(entry.pod),
-        now,
+        steadyNow,
         this.freshMs,
         this.outliers?.get(entry.pod),
       );

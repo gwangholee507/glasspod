@@ -7,6 +7,7 @@ import type {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClusterState } from "./cluster.js";
 import type { PodSummary } from "./cluster.js";
+import { fakeClock } from "./fake-clock.js";
 import {
   ERROR_EVENTS_METRIC,
   OutlierMonitor,
@@ -24,6 +25,8 @@ import type { PodStatusEntry } from "./status-monitor.js";
 import { MemoryStore } from "./store/memory.js";
 
 const NOW = 1_000_000;
+// 판단용 시각입니다. 벽시계와 다른 값이라 두 시각을 섞으면 테스트가 실패합니다(docs/guides/T35.md).
+const STEADY = 500_000;
 const FRESH_MS = 15_000;
 const LAG = "runtime.event_loop.lag_p99_ms";
 const HEAP = "runtime.heap.used_bytes";
@@ -135,7 +138,13 @@ function latest(
   kind: LatestValue["kind"] = "gauge",
   age = 1_000,
 ): LatestValue {
-  return { kind, value, ts: NOW - age, receivedAt: NOW - age };
+  return {
+    kind,
+    value,
+    ts: NOW - age,
+    receivedAt: NOW - age,
+    receivedSteadyAt: STEADY - age,
+  };
 }
 
 function appState(fields: Partial<AppState> = {}): AppState {
@@ -149,9 +158,11 @@ function appState(fields: Partial<AppState> = {}): AppState {
     deletedAt: undefined,
     connected: true,
     connectedAt: NOW - 600_000,
+    connectedSteadyAt: STEADY - 600_000,
     disconnectedAt: undefined,
     lastMessageAt: NOW - 1_000,
     lastMetricsAt: NOW - 1_000,
+    lastMetricsSteadyAt: STEADY - 1_000,
     lastSeq: 10,
     missed: 0,
     values: new Map(),
@@ -178,19 +189,19 @@ describe("comparableValues", () => {
           [
             HTTP_ERRORS,
             [
-              { at: NOW - 61_000, increase: 100 },
-              { at: NOW - 30_000, increase: 4 },
-              { at: NOW - 5_000, increase: 2 },
+              { steadyAt: STEADY - 61_000, increase: 100 },
+              { steadyAt: STEADY - 30_000, increase: 4 },
+              { steadyAt: STEADY - 5_000, increase: 2 },
             ],
           ],
         ]),
         errorEvents: [
-          { at: NOW - 70_000, count: 500 },
-          { at: NOW - 10_000, count: 49 },
-          { at: NOW - 1_000, count: 1 },
+          { steadyAt: STEADY - 70_000, count: 500 },
+          { steadyAt: STEADY - 10_000, count: 49 },
+          { steadyAt: STEADY - 1_000, count: 1 },
         ],
       }),
-      NOW,
+      STEADY,
       FRESH_MS,
     );
     // 오래된 요청 p99, 비교하지 않는 gauge(힙 한도), app.* counter는 없습니다.
@@ -206,17 +217,17 @@ describe("comparableValues", () => {
   it("has no 5xx without a fresh counter and no exceptions without fresh metrics", () => {
     const values = comparableValues(
       appState({
-        lastMetricsAt: NOW - FRESH_MS - 1,
+        lastMetricsSteadyAt: STEADY - FRESH_MS - 1,
         values: new Map([[HTTP_ERRORS, latest(1, "counter", FRESH_MS + 1)]]),
-        errorEvents: [{ at: NOW - 1_000, count: 9 }],
+        errorEvents: [{ steadyAt: STEADY - 1_000, count: 9 }],
       }),
-      NOW,
+      STEADY,
       FRESH_MS,
     );
     expect(values.size).toBe(0);
     // metrics가 새로우면 예외가 없어도 0으로 비교합니다.
     expect(
-      Object.fromEntries(comparableValues(appState(), NOW, FRESH_MS)),
+      Object.fromEntries(comparableValues(appState(), STEADY, FRESH_MS)),
     ).toEqual({ [ERROR_EVENTS_METRIC]: 0 });
   });
 });
@@ -300,23 +311,23 @@ describe("OutlierMonitor", () => {
 
   // Deployment orders의 Pod 3개가 SDK로 붙은 상태입니다. 지표 주기는 5초(3주기 15초)입니다.
   function setup() {
-    const clock = { now: 10_000 };
+    const clock = fakeClock(10_000);
     const store = new MemoryStore();
-    const apps = new AppStates(store, () => clock.now);
+    const apps = new AppStates(store, clock);
     const cluster = new ClusterState();
     const statuses = new StatusMonitor({
       apps,
       cluster,
       store,
       metricsIntervalMs: 5000,
-      now: () => clock.now,
+      clock,
     });
     const monitor = new OutlierMonitor({
       statuses,
       apps,
       cluster,
       metricsIntervalMs: 5000,
-      now: () => clock.now,
+      clock,
     });
     cluster.replicaSets.set({
       namespace: "shop",
@@ -425,6 +436,23 @@ describe("OutlierMonitor", () => {
     expect(outlierLines()[0]).toMatch(
       /WARN +pod outlier pod=shop\/orders-1 metric=http\.requests\.duration_p99_ms value=1003 peerMedian=31 peers=2/,
     );
+  });
+
+  it("does not turn on early or turn off when the wall clock jumps", () => {
+    const { clock, monitor, run } = setup();
+    const start = clock.now;
+    run(5, SLOW);
+    clock.jumpWall(326_000);
+    run(10, SLOW);
+    expect(monitor.get(pod("orders-1"))).toEqual([]);
+    run(1, SLOW);
+    expect(monitor.get(pod("orders-1"))).toMatchObject([{ since: start }]);
+    clock.jumpWall(-652_000);
+    run(5, SLOW);
+    expect(monitor.get(pod("orders-1"))).toHaveLength(1);
+    // 뒤로 뛰어도 3주기 뒤에 꺼집니다.
+    run(20, NORMAL);
+    expect(monitor.get(pod("orders-1"))).toEqual([]);
   });
 
   it("starts over when the value drops before turning on", () => {

@@ -4,6 +4,7 @@
 // 판단(status)이 바뀌면 저장소에 판단 변화를 남기고 evaluate()가 돌려줍니다(docs/guides/T14.md 결정 3, 4).
 // T14 조회 API와 SSE가 get·list로 읽습니다.
 import type { PodRef } from "@glasspod/protocol";
+import type { Clock } from "./clock.js";
 import type { ClusterState, PodSummary } from "./cluster.js";
 import { log } from "./log.js";
 import type { LogFields } from "./log.js";
@@ -32,7 +33,8 @@ export interface StatusMonitorOptions {
   cluster: ClusterState;
   store: Store;
   metricsIntervalMs: number;
-  now?: () => number;
+  // apps와 같은 시계여야 합니다(docs/guides/T35.md 결정 7).
+  clock: Clock;
 }
 
 interface Sources {
@@ -46,7 +48,7 @@ export class StatusMonitor {
   private readonly cluster: ClusterState;
   private readonly store: Store;
   private readonly metricsIntervalMs: number;
-  private readonly now: () => number;
+  private readonly clock: Clock;
   private readonly entries = new Map<string, PodStatusEntry>();
   // Pod마다 원인 후보를 찾은 마지막 직전 instance입니다. 같은 재시작을 두 번 찾지 않습니다.
   private readonly causesFound = new Map<string, string>();
@@ -56,13 +58,14 @@ export class StatusMonitor {
     this.cluster = options.cluster;
     this.store = options.store;
     this.metricsIntervalMs = options.metricsIntervalMs;
-    this.now = options.now ?? Date.now;
+    this.clock = options.clock;
   }
 
   // 모든 Pod를 판단합니다. 쿠버네티스에도 SDK 상태에도 없는 Pod는 목록에서 뺍니다.
   // 판단(status)이 바뀐 Pod의 판단 변화를 돌려줍니다. 저장소에도 남깁니다(기다리지 않음).
   evaluate(): StatusChangeRecord[] {
-    const now = this.now();
+    const now = this.clock.wall();
+    const steadyNow = this.clock.steady();
     const changes: StatusChangeRecord[] = [];
     const sources = new Map<string, Sources>();
     for (const summary of this.cluster.pods.list()) {
@@ -82,6 +85,7 @@ export class StatusMonitor {
     for (const [key, source] of sources) {
       const judgment = judgePod({
         now,
+        steadyNow,
         metricsIntervalMs: this.metricsIntervalMs,
         app: source.app,
         pod: source.summary,

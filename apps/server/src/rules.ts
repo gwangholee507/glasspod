@@ -19,7 +19,8 @@ export interface ConditionInput {
   app: AppState | undefined;
   // 이 Pod에서 켜진 '다른 Pod보다 높은 값'입니다(T34).
   outliers: readonly PodOutlier[];
-  now: number;
+  // 판단용 시계입니다. app의 …SteadyAt과 같은 시계여야 합니다(docs/guides/T35.md).
+  steadyNow: number;
   // 이보다 오래 전에 받은 지표 값은 쓰지 않습니다(3 × max(주기, 1000ms), T34 결정 4).
   freshMs: number;
 }
@@ -37,25 +38,26 @@ export interface ConditionResult {
 export function metricValue(
   app: AppState | undefined,
   metric: string,
-  now: number,
+  steadyNow: number,
   freshMs: number,
 ): number | undefined {
   if (app === undefined) {
     return undefined;
   }
-  const since = now - freshMs;
+  const since = steadyNow - freshMs;
   if (metric === ERROR_EVENTS_METRIC) {
-    return app.lastMetricsAt !== undefined && app.lastMetricsAt >= since
-      ? recentErrorEvents(app, now)
+    return app.lastMetricsSteadyAt !== undefined &&
+      app.lastMetricsSteadyAt >= since
+      ? recentErrorEvents(app, steadyNow)
       : undefined;
   }
   const latest = app.values.get(metric);
-  if (latest === undefined || latest.receivedAt < since) {
+  if (latest === undefined || latest.receivedSteadyAt < since) {
     return undefined;
   }
   return latest.kind === "gauge"
     ? latest.value
-    : recentIncrease(app, metric, now);
+    : recentIncrease(app, metric, steadyNow);
 }
 
 // 조건 하나가 지금 맞는지입니다(결정 11). 값이 없으면 맞지 않습니다.
@@ -85,7 +87,7 @@ export function evaluateCondition(
       const value = metricValue(
         input.app,
         condition.metric,
-        input.now,
+        input.steadyNow,
         input.freshMs,
       );
       if (value === undefined) {

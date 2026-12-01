@@ -2,6 +2,7 @@
 // 판단(status.ts, design.md 7.5)과 따로입니다. 판단 주기마다 statuses.evaluate() 뒤에 evaluate()를 부르고,
 // 목록(feed.ts)이 get()으로 Pod 항목의 outliers를 채웁니다.
 import type { PodOutlier, PodRef } from "@glasspod/protocol";
+import type { Clock } from "./clock.js";
 import type { ClusterState, PodSummary } from "./cluster.js";
 import { log } from "./log.js";
 import type { AppState, AppStates } from "./pods.js";
@@ -100,38 +101,42 @@ export function isComparable(
 
 // 이 Pod에서 비교할 값입니다. 받은 지 freshMs보다 지난 값은 뺍니다(결정 1, 4).
 // 5xx/분은 그 counter가 새로울 때, 예외/분은 metrics가 새로울 때만 있습니다(예외가 없으면 0).
+// steadyNow는 app의 …SteadyAt과 같은 판단용 시계입니다(docs/guides/T35.md).
 export function comparableValues(
   app: AppState,
-  now: number,
+  steadyNow: number,
   freshMs: number,
 ): Map<string, number> {
-  const since = now - freshMs;
+  const since = steadyNow - freshMs;
   const values = new Map<string, number>();
   for (const name of FIXED_GAUGES) {
     const value = app.values.get(name);
     if (
       value !== undefined &&
       value.kind === "gauge" &&
-      value.receivedAt >= since
+      value.receivedSteadyAt >= since
     ) {
       values.set(name, value.value);
     }
   }
   const errors = app.values.get(HTTP_ERRORS_COUNTER);
-  if (errors !== undefined && errors.receivedAt >= since) {
+  if (errors !== undefined && errors.receivedSteadyAt >= since) {
     values.set(
       HTTP_ERRORS_COUNTER,
-      recentIncrease(app, HTTP_ERRORS_COUNTER, now),
+      recentIncrease(app, HTTP_ERRORS_COUNTER, steadyNow),
     );
   }
-  if (app.lastMetricsAt !== undefined && app.lastMetricsAt >= since) {
-    values.set(ERROR_EVENTS_METRIC, recentErrorEvents(app, now));
+  if (
+    app.lastMetricsSteadyAt !== undefined &&
+    app.lastMetricsSteadyAt >= since
+  ) {
+    values.set(ERROR_EVENTS_METRIC, recentErrorEvents(app, steadyNow));
   }
   for (const [name, value] of app.values) {
     if (
       name.startsWith("app.") &&
       value.kind === "gauge" &&
-      value.receivedAt >= since
+      value.receivedSteadyAt >= since
     ) {
       values.set(name, value.value);
     }
@@ -202,17 +207,19 @@ export interface OutlierMonitorOptions {
   apps: AppStates;
   cluster: ClusterState;
   metricsIntervalMs: number;
-  now?: () => number;
+  // apps와 같은 시계여야 합니다(docs/guides/T35.md 결정 7).
+  clock: Clock;
 }
 
 // Pod와 값 하나의 켜고 끄기 상태입니다(결정 10).
 interface Track {
   pod: PodRef;
   metric: string;
-  // 높음이 시작된 시각입니다. 강조의 since입니다.
+  // 높음이 시작된 시각(벽시계)입니다. 강조의 since입니다.
   highSince: number;
-  // 켜진 뒤 아님이 시작된 시각입니다.
-  lowSince: number | undefined;
+  // 높음이 시작된, 켜진 뒤 아님이 시작된 판단용 시각입니다. 켜고 끄기는 이것으로 정합니다(docs/guides/T35.md 결정 9).
+  highSteadyAt: number;
+  lowSteadyAt: number | undefined;
   on: boolean;
   // 마지막으로 비교한 값입니다. 비교할 수 없게 된 뒤에는 그 앞 값입니다.
   last: MetricComparison;
@@ -223,7 +230,7 @@ export class OutlierMonitor {
   private readonly apps: AppStates;
   private readonly cluster: ClusterState;
   private readonly metricsIntervalMs: number;
-  private readonly now: () => number;
+  private readonly clock: Clock;
   // 'Pod 키 + 값 이름'마다 상태입니다.
   private readonly tracks = new Map<string, Track>();
 
@@ -232,12 +239,13 @@ export class OutlierMonitor {
     this.apps = options.apps;
     this.cluster = options.cluster;
     this.metricsIntervalMs = options.metricsIntervalMs;
-    this.now = options.now ?? Date.now;
+    this.clock = options.clock;
   }
 
   // 판단(StatusMonitor.evaluate) 바로 뒤에 부릅니다. 같은 Deployment의 Pod끼리 비교하고 켜고 끕니다.
   evaluate(): void {
-    const now = this.now();
+    const now = this.clock.wall();
+    const steadyNow = this.clock.steady();
     // 오래된 값의 기준과 켜고 끄는 시간은 '앱 멈춤 의심'과 같은 3주기입니다(결정 2, 4).
     const periodMs = stallLimitMs(this.metricsIntervalMs);
     const subjects: OutlierSubject[] = [];
@@ -256,7 +264,7 @@ export class OutlierMonitor {
       subjects.push({
         key,
         group: JSON.stringify([entry.pod.namespace, entry.deployment]),
-        values: comparableValues(app, now, periodMs),
+        values: comparableValues(app, steadyNow, periodMs),
       });
     }
 
@@ -283,15 +291,16 @@ export class OutlierMonitor {
             pod,
             metric: comparison.metric,
             highSince: now,
-            lowSince: undefined,
+            highSteadyAt: steadyNow,
+            lowSteadyAt: undefined,
             on: false,
             last: comparison,
           });
           continue;
         }
         track.last = comparison;
-        track.lowSince = undefined;
-        if (!track.on && now - track.highSince >= periodMs) {
+        track.lowSteadyAt = undefined;
+        if (!track.on && steadyNow - track.highSteadyAt >= periodMs) {
           track.on = true;
           log.warn("pod outlier", {
             pod: podLabel(pod),
@@ -315,8 +324,8 @@ export class OutlierMonitor {
         this.tracks.delete(trackKey);
         continue;
       }
-      track.lowSince ??= now;
-      if (leftComparison || now - track.lowSince >= periodMs) {
+      track.lowSteadyAt ??= steadyNow;
+      if (leftComparison || steadyNow - track.lowSteadyAt >= periodMs) {
         this.tracks.delete(trackKey);
         log.info("pod outlier cleared", {
           pod: podLabel(track.pod),

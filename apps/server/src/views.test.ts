@@ -12,6 +12,7 @@ import {
   MAX_SERIES_SIBLINGS,
   listMetrics,
   metricSeriesBody,
+  metricValues,
   parseMetricsQuery,
   parseNamespaceQuery,
   podDetail,
@@ -21,12 +22,20 @@ import {
 } from "./views.js";
 
 const NOW = 1_000_000;
+// 판단용 시각입니다. 벽시계와 다른 값이라 두 시각을 섞으면 테스트가 실패합니다(docs/guides/T35.md).
+const STEADY = 500_000;
 // 목록 지표의 오래된 값 기준입니다(지표 주기 5초의 3주기).
 const FRESH_MS = 15_000;
 const POD = { namespace: "shop", name: "orders-1" };
 
 function gauge(value: number): LatestValue {
-  return { kind: "gauge", value, ts: NOW - 900, receivedAt: NOW - 1_000 };
+  return {
+    kind: "gauge",
+    value,
+    ts: NOW - 900,
+    receivedAt: NOW - 1_000,
+    receivedSteadyAt: STEADY - 1_000,
+  };
 }
 
 function app(
@@ -44,9 +53,11 @@ function app(
     deletedAt: undefined,
     connected: true,
     connectedAt: NOW - 60_000,
+    connectedSteadyAt: STEADY - 60_000,
     disconnectedAt: undefined,
     lastMessageAt: NOW - 1_000,
     lastMetricsAt: NOW - 1_000,
+    lastMetricsSteadyAt: STEADY - 1_000,
     lastSeq: 12,
     missed: 0,
     values: new Map(Object.entries(values)),
@@ -127,13 +138,13 @@ describe("listMetrics", () => {
         },
         {
           "http.requests.errors_total": [
-            { at: NOW - 61_000, increase: 100 },
-            { at: NOW - 60_000, increase: 2 },
-            { at: NOW - 5_000, increase: 3 },
+            { steadyAt: STEADY - 61_000, increase: 100 },
+            { steadyAt: STEADY - 60_000, increase: 2 },
+            { steadyAt: STEADY - 5_000, increase: 3 },
           ],
         },
       ),
-      NOW,
+      STEADY,
       FRESH_MS,
     );
     expect(metrics).toEqual({
@@ -146,15 +157,19 @@ describe("listMetrics", () => {
   });
 
   it("leaves out metrics the instance does not send", () => {
-    expect(listMetrics(undefined, NOW, FRESH_MS)).toEqual({});
+    expect(listMetrics(undefined, STEADY, FRESH_MS)).toEqual({});
     expect(
-      listMetrics(app({ "runtime.heap.used_bytes": gauge(1) }), NOW, FRESH_MS),
+      listMetrics(
+        app({ "runtime.heap.used_bytes": gauge(1) }),
+        STEADY,
+        FRESH_MS,
+      ),
     ).toEqual({ heapUsedBytes: 1 });
     // counter가 있으면 최근 1분에 늘어난 것이 없어도 0입니다.
     expect(
       listMetrics(
         app({ "http.requests.errors_total": { ...gauge(0), kind: "counter" } }),
-        NOW,
+        STEADY,
         FRESH_MS,
       ),
     ).toEqual({ http5xxPerMinute: 0 });
@@ -164,7 +179,7 @@ describe("listMetrics", () => {
     // 요청이 끊긴 Pod는 요청 p99를 더 받지 않아 마지막 값이 오래됩니다(docs/guides/T34.md 결정 4).
     const stale = (value: number): LatestValue => ({
       ...gauge(value),
-      receivedAt: NOW - FRESH_MS - 1,
+      receivedSteadyAt: STEADY - FRESH_MS - 1,
     });
     expect(
       listMetrics(
@@ -174,9 +189,13 @@ describe("listMetrics", () => {
             "http.requests.duration_p99_ms": stale(31),
             "http.requests.errors_total": { ...stale(9), kind: "counter" },
           },
-          { "http.requests.errors_total": [{ at: NOW - 20_000, increase: 3 }] },
+          {
+            "http.requests.errors_total": [
+              { steadyAt: STEADY - 20_000, increase: 3 },
+            ],
+          },
         ),
-        NOW,
+        STEADY,
         FRESH_MS,
       ),
     ).toEqual({ heapUsedBytes: 5 });
@@ -186,10 +205,10 @@ describe("listMetrics", () => {
         app({
           "http.requests.duration_p99_ms": {
             ...gauge(31),
-            receivedAt: NOW - FRESH_MS,
+            receivedSteadyAt: STEADY - FRESH_MS,
           },
         }),
-        NOW,
+        STEADY,
         FRESH_MS,
       ),
     ).toEqual({ httpP99Ms: 31 });
@@ -197,12 +216,19 @@ describe("listMetrics", () => {
 });
 
 describe("podItem", () => {
+  it("does not put steady times into the bodies", () => {
+    const state = app({ "app.queue.length": gauge(1) });
+    const item = podItem(entry(), summary(), state, STEADY, FRESH_MS);
+    const body = JSON.stringify([item, metricValues(state)]);
+    expect(body).not.toMatch(/steady/i);
+  });
+
   it("combines the judgment, Kubernetes and the SDK without silentMs", () => {
     const item = podItem(
       entry({ silentMs: 15_000 }),
       summary(),
       app({ "runtime.heap.used_bytes": gauge(5) }),
-      NOW,
+      STEADY,
       FRESH_MS,
     );
     expect(item).toEqual({
@@ -261,7 +287,7 @@ describe("podItem", () => {
       }),
       summary({ lastTermination: undefined, ip: undefined }),
       undefined,
-      NOW,
+      STEADY,
       FRESH_MS,
     );
     expect(item).not.toHaveProperty("sdk");
@@ -280,10 +306,11 @@ describe("podItem", () => {
       since: NOW - 20_000,
     };
     expect(
-      podItem(entry(), summary(), undefined, NOW, FRESH_MS, [outlier]).outliers,
+      podItem(entry(), summary(), undefined, STEADY, FRESH_MS, [outlier])
+        .outliers,
     ).toEqual([outlier]);
     expect(
-      podItem(entry(), summary(), undefined, NOW, FRESH_MS, []),
+      podItem(entry(), summary(), undefined, STEADY, FRESH_MS, []),
     ).not.toHaveProperty("outliers");
   });
 });
@@ -320,7 +347,7 @@ describe("podDetail", () => {
         },
       ],
     };
-    const item = podItem(entry(), summary(), undefined, NOW, FRESH_MS);
+    const item = podItem(entry(), summary(), undefined, STEADY, FRESH_MS);
     const detail = podDetail(
       item,
       app({
@@ -359,7 +386,7 @@ describe("podDetail", () => {
       entry({ restart: undefined }),
       undefined,
       undefined,
-      NOW,
+      STEADY,
       FRESH_MS,
     );
     const detail = podDetail(
@@ -430,7 +457,7 @@ describe("seriesPods", () => {
       }),
       undefined,
       undefined,
-      NOW,
+      STEADY,
       FRESH_MS,
     );
   }

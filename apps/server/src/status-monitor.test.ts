@@ -1,7 +1,9 @@
 import type { EventMessage, HelloMessage, PodRef } from "@glasspod/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createClock } from "./clock.js";
 import { ClusterState } from "./cluster.js";
 import type { PodSummary } from "./cluster.js";
+import { fakeClock } from "./fake-clock.js";
 import { AppStates } from "./pods.js";
 import type { AppConnection } from "./pods.js";
 import { StatusMonitor } from "./status-monitor.js";
@@ -53,16 +55,16 @@ function event(seq: number, fields: Partial<EventMessage>): EventMessage {
 }
 
 function setup() {
-  const clock = { now: 10_000 };
+  const clock = fakeClock(10_000);
   const store = new MemoryStore();
-  const apps = new AppStates(store, () => clock.now);
+  const apps = new AppStates(store, clock);
   const cluster = new ClusterState();
   const monitor = new StatusMonitor({
     apps,
     cluster,
     store,
     metricsIntervalMs: 5000,
-    now: () => clock.now,
+    clock,
   });
   return { clock, store, apps, cluster, monitor };
 }
@@ -131,6 +133,68 @@ describe("StatusMonitor", () => {
     expect(statusLines()[1]).toMatch(
       /WARN {2}pod status pod=shop\/orders-1 status=stalled previous=ok severity=critical reason=no-metrics silentMs=15000$/,
     );
+  });
+
+  it("does not take a wall clock jump for silence", () => {
+    const { apps, cluster, clock, monitor } = setup();
+    cluster.pods.set(summary(POD.name));
+    const first = connection("a");
+    apps.connect(first);
+    const metrics = (seq: number) =>
+      apps.receive(first, { type: "metrics", seq, ts: 1, values: [] });
+    metrics(1);
+    clock.now += 4_000;
+    // 맥이 잠들었다 깨어나 벽시계만 맞춰진 경우입니다(docs/guides/T35.md 사전 확인).
+    clock.jumpWall(326_000);
+    monitor.evaluate();
+    expect(monitor.get(POD)).toMatchObject({
+      status: "ok",
+      // 화면에 보이는 시각은 벽시계입니다.
+      since: 340_000,
+    });
+
+    // 뒤로 뛰어도 진짜 침묵은 마지막 metrics부터 15초에 알아챕니다.
+    metrics(2);
+    clock.jumpWall(-326_000);
+    clock.now += 14_999;
+    monitor.evaluate();
+    expect(monitor.get(POD)?.status).toBe("ok");
+    clock.now += 1;
+    monitor.evaluate();
+    expect(monitor.get(POD)).toMatchObject({
+      status: "stalled",
+      silentMs: 15_000,
+    });
+  });
+
+  it("does not count the time the server itself was paused as silence", () => {
+    // 판단이 소켓보다 먼저 도는 깨어난 직후입니다. 가장 짧은 지표 주기(3주기 3초)로 봅니다.
+    const time = { now: 1_000_000 };
+    const clock = createClock({
+      wall: () => time.now,
+      monotonic: () => time.now,
+    });
+    const store = new MemoryStore();
+    const apps = new AppStates(store, clock);
+    const monitor = new StatusMonitor({
+      apps,
+      cluster: new ClusterState(),
+      store,
+      metricsIntervalMs: 1000,
+      clock,
+    });
+    const first = connection("a");
+    apps.connect(first);
+    apps.receive(first, { type: "metrics", seq: 1, ts: 1, values: [] });
+    time.now += 1_000;
+    monitor.evaluate();
+    time.now += 20_000;
+    monitor.evaluate();
+    expect(monitor.get(POD)?.status).toBe("ok");
+    // 깨어난 뒤에도 metrics가 오지 않으면 멈춘 것입니다.
+    time.now += 1_000;
+    monitor.evaluate();
+    expect(monitor.get(POD)?.status).toBe("stalled");
   });
 
   it("logs restart causes of the previous instance once", async () => {

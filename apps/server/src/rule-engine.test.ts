@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionOutcome } from "./actions.js";
 import { ClusterState } from "./cluster.js";
 import type { PodSummary } from "./cluster.js";
+import { fakeClock } from "./fake-clock.js";
 import type { AppState } from "./pods.js";
 import { RuleEngine } from "./rule-engine.js";
 import type { PodStatusEntry } from "./status-monitor.js";
@@ -61,7 +62,7 @@ function summary(name: string, fields: Partial<PodSummary> = {}): PodSummary {
 
 // Deployment orders(원하는 수 3)의 Pod 3개입니다. 판단은 처음에 모두 ok, 지표 주기는 5초(3주기 15초)입니다.
 function setup(rules: RuleDefinition[]) {
-  const clock = { now: 100_000 };
+  const clock = fakeClock(100_000);
   const cluster = new ClusterState();
   cluster.deployments.set({
     namespace: "shop",
@@ -138,7 +139,7 @@ function setup(rules: RuleDefinition[]) {
     namespaces: ["shop"],
     actionNamespaces: ["shop"],
     metricsIntervalMs: 5000,
-    now: () => clock.now,
+    clock,
     newId: () => `f${++ids}`,
   });
   // seconds초 동안 1초마다 판단합니다.
@@ -227,6 +228,51 @@ describe("RuleEngine", () => {
     expect(firings).toHaveLength(2);
   });
 
+  it("does not fire early or late when the wall clock jumps", () => {
+    const { statuses, firings, run, clock, engine } = setup([
+      rule({ cooldownMs: 60_000 }),
+    ]);
+    statuses.set("orders-1", "stalled");
+    run(5);
+    clock.jumpWall(326_000);
+    run(25);
+    expect(firings).toEqual([]);
+    run(1);
+    // 조건은 30초를 채운 뒤에 발동하고, 기록의 시각은 벽시계입니다.
+    expect(firings).toHaveLength(1);
+    expect(firings[0]).toMatchObject({
+      at: 457_000,
+      conditions: [{ since: 101_000 }],
+    });
+    // 쉬는 시간도 벽시계를 따르지 않습니다.
+    clock.jumpWall(326_000);
+    run(59);
+    expect(firings).toHaveLength(1);
+    expect(engine.view().rules[0]?.state).toMatchObject({
+      lastFiredAt: 457_000,
+      coolingUntil: 517_000,
+    });
+    run(1);
+    expect(firings).toHaveLength(2);
+    clock.jumpWall(-652_000);
+    run(60);
+    expect(firings).toHaveLength(3);
+  });
+
+  it("counts maxPerHour without the wall clock", () => {
+    const { statuses, firings, run, clock } = setup([
+      rule({ cooldownMs: 30_000, maxPerHour: 1 }),
+    ]);
+    statuses.set("orders-1", "stalled");
+    run(31);
+    clock.jumpWall(2 * 60 * 60_000);
+    run(30);
+    expect(firings.map((firing) => firing.skipReason)).toEqual([
+      undefined,
+      "max-per-hour",
+    ]);
+  });
+
   it("starts the duration again when the condition stops holding", () => {
     const { statuses, firings, run } = setup([rule()]);
     statuses.set("orders-1", "stalled");
@@ -241,7 +287,7 @@ describe("RuleEngine", () => {
   });
 
   it("needs every condition for its own duration", () => {
-    const { statuses, apps, firings, run, engine } = setup([
+    const { statuses, apps, firings, run, engine, clock } = setup([
       rule({
         when: [
           { signal: "status", statuses: ["stalled"], forMs: 10_000 },
@@ -263,10 +309,17 @@ describe("RuleEngine", () => {
         values: new Map([
           [
             "app.queue.length",
-            { kind: "gauge", value: 150, ts: 0, receivedAt: 105_000 },
+            {
+              kind: "gauge",
+              value: 150,
+              ts: 0,
+              receivedAt: 105_000,
+              receivedSteadyAt: clock.steady(),
+            },
           ],
         ]),
         lastMetricsAt: 105_000,
+        lastMetricsSteadyAt: clock.steady(),
       }),
     );
     run(1);
@@ -281,10 +334,17 @@ describe("RuleEngine", () => {
         values: new Map([
           [
             "app.queue.length",
-            { kind: "gauge", value: 150, ts: 0, receivedAt: 116_000 },
+            {
+              kind: "gauge",
+              value: 150,
+              ts: 0,
+              receivedAt: 116_000,
+              receivedSteadyAt: clock.steady(),
+            },
           ],
         ]),
         lastMetricsAt: 116_000,
+        lastMetricsSteadyAt: clock.steady(),
       }),
     );
     run(9);
@@ -499,7 +559,8 @@ describe("RuleEngine", () => {
                 kind: "gauge",
                 value: 80,
                 ts: 0,
-                receivedAt: Number.MAX_SAFE_INTEGER,
+                receivedAt: 0,
+                receivedSteadyAt: Number.MAX_SAFE_INTEGER,
               },
             ],
           ]),

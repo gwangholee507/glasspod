@@ -55,14 +55,17 @@ export interface Judgment {
   severity: PodSeverity;
   // 판단의 근거입니다: 쿠버네티스 waiting 이유·phase·종료 이유, deleted, terminating, no-metrics.
   reason?: string;
-  // stalled일 때만: 그 연결에서 마지막 metrics(없으면 연결) 뒤로 지난 시간입니다.
+  // stalled일 때만: 그 연결에서 마지막 metrics(없으면 연결) 뒤로 지난 시간입니다(판단용 시계, docs/guides/T35.md).
   silentMs?: number;
   // 30분 안의 재시작입니다. 판단이 restarted가 아니어도 붙습니다.
   restart?: RestartInfo;
 }
 
 export interface JudgeInput {
+  // 벽시계입니다. 재시작 30분(쿠버네티스 종료 시각과 견줌)에 씁니다.
   now: number;
+  // 판단용 시계입니다. 침묵 시간에 씁니다. app의 …SteadyAt과 같은 시계여야 합니다.
+  steadyNow: number;
   // welcome으로 SDK에 알린 metrics 주기입니다(GLASSPOD_METRICS_INTERVAL_MS).
   metricsIntervalMs: number;
   // SDK 쪽 지금 상태입니다. SDK가 붙은 적이 없으면(또는 정리됐으면) 없습니다.
@@ -155,9 +158,14 @@ export function judgePod(input: JudgeInput): Judgment {
 
   // SDK 신호: 연결이 열렸는데 metrics가 없거나, 연결이 끊겼습니다.
   if (app?.connected === true) {
-    const silentMs = now - (app.lastMetricsAt ?? app.connectedAt);
+    const silentMs =
+      input.steadyNow - (app.lastMetricsSteadyAt ?? app.connectedSteadyAt);
     if (silentMs >= stallLimitMs(input.metricsIntervalMs)) {
-      return judge("stalled", { reason: "no-metrics", silentMs });
+      return judge("stalled", {
+        reason: "no-metrics",
+        // 판단용 시계는 소수까지 있습니다.
+        silentMs: Math.round(silentMs),
+      });
     }
   } else if (app !== undefined && !starting) {
     return judge("disconnected");

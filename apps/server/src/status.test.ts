@@ -11,6 +11,8 @@ import type { JudgeInput } from "./status.js";
 import type { EventRecord } from "./store/store.js";
 
 const NOW = 100_000_000;
+// 판단용 시각입니다. 벽시계와 다른 값이라 두 시각을 섞으면 테스트가 실패합니다(docs/guides/T35.md).
+const STEADY = 5_000_000;
 const INTERVAL_MS = 5000;
 
 // Running·Ready인 Pod입니다.
@@ -44,9 +46,11 @@ function app(fields: Partial<AppState> = {}): AppState {
     deletedAt: undefined,
     connected: true,
     connectedAt: NOW - 3_600_000,
+    connectedSteadyAt: STEADY - 3_600_000,
     disconnectedAt: undefined,
     lastMessageAt: NOW - 1000,
     lastMetricsAt: NOW - 1000,
+    lastMetricsSteadyAt: STEADY - 1000,
     lastSeq: 10,
     missed: 0,
     values: new Map(),
@@ -59,6 +63,7 @@ function app(fields: Partial<AppState> = {}): AppState {
 function judge(input: Partial<JudgeInput>) {
   return judgePod({
     now: NOW,
+    steadyNow: STEADY,
     metricsIntervalMs: INTERVAL_MS,
     app: undefined,
     pod: undefined,
@@ -78,7 +83,7 @@ describe("judgePod", () => {
       severity: "none",
     });
     expect(
-      judge({ app: app({ lastMetricsAt: NOW - 15_000 }), pod: pod() }),
+      judge({ app: app({ lastMetricsSteadyAt: STEADY - 15_000 }), pod: pod() }),
     ).toEqual({
       status: "stalled",
       severity: "critical",
@@ -132,30 +137,59 @@ describe("judgePod", () => {
 
   it("counts three periods from the last metrics, or from the connection", () => {
     expect(stallLimitMs(5000)).toBe(15_000);
-    expect(judge({ app: app({ lastMetricsAt: NOW - 14_999 }) }).status).toBe(
-      "ok",
-    );
+    expect(
+      judge({ app: app({ lastMetricsSteadyAt: STEADY - 14_999 }) }).status,
+    ).toBe("ok");
     // 연결한 뒤 metrics가 아직 없으면 연결 시각부터 셉니다.
     expect(
       judge({
-        app: app({ lastMetricsAt: undefined, connectedAt: NOW - 14_999 }),
+        app: app({
+          lastMetricsSteadyAt: undefined,
+          connectedSteadyAt: STEADY - 14_999,
+        }),
       }).status,
     ).toBe("ok");
     expect(
       judge({
-        app: app({ lastMetricsAt: undefined, connectedAt: NOW - 15_000 }),
+        app: app({
+          lastMetricsSteadyAt: undefined,
+          connectedSteadyAt: STEADY - 15_000,
+        }),
       }),
     ).toMatchObject({ status: "stalled", silentMs: 15_000 });
+  });
+
+  it("measures the silence with the steady clock and rounds it", () => {
+    // 벽시계로는 방금 받았지만 판단용 시계로는 15초가 지났습니다(벽시계가 뒤로 뜀).
+    expect(
+      judge({
+        app: app({
+          lastMetricsAt: NOW,
+          lastMetricsSteadyAt: STEADY - 15_000.4,
+        }),
+      }),
+    ).toMatchObject({ status: "stalled", silentMs: 15_000 });
+    // 벽시계로는 한참 지났지만 판단용 시계로는 방금입니다(벽시계가 앞으로 뜀).
+    expect(
+      judge({
+        app: app({
+          lastMetricsAt: NOW - 326_000,
+          lastMetricsSteadyAt: STEADY - 1_000,
+        }),
+      }).status,
+    ).toBe("ok");
   });
 
   it("uses the SDK's 1000ms lower bound for short intervals", () => {
     expect(stallLimitMs(200)).toBe(3000);
     const short = { metricsIntervalMs: 200 };
     expect(
-      judge({ ...short, app: app({ lastMetricsAt: NOW - 2999 }) }).status,
+      judge({ ...short, app: app({ lastMetricsSteadyAt: STEADY - 2999 }) })
+        .status,
     ).toBe("ok");
     expect(
-      judge({ ...short, app: app({ lastMetricsAt: NOW - 3000 }) }).status,
+      judge({ ...short, app: app({ lastMetricsSteadyAt: STEADY - 3000 }) })
+        .status,
     ).toBe("stalled");
   });
 
@@ -164,9 +198,9 @@ describe("judgePod", () => {
     expect(judge({ app: app({ connected: false }) }).status).toBe(
       "disconnected",
     );
-    expect(judge({ app: app({ lastMetricsAt: NOW - 20_000 }) }).status).toBe(
-      "stalled",
-    );
+    expect(
+      judge({ app: app({ lastMetricsSteadyAt: STEADY - 20_000 }) }).status,
+    ).toBe("stalled");
     expect(
       judge({ app: app({ previousInstanceId: "a", instanceSince: NOW - 10 }) }),
     ).toMatchObject({
@@ -239,20 +273,20 @@ describe("judgePod", () => {
     // 종료 중이면 SDK가 멈춰 있어도 종료됨입니다.
     expect(
       judge({
-        app: app({ lastMetricsAt: NOW - 60_000 }),
+        app: app({ lastMetricsSteadyAt: STEADY - 60_000 }),
         pod: pod({ terminating: true, waiting: "CrashLoopBackOff" }),
       }).status,
     ).toBe("terminated");
     expect(
       judge({
-        app: app({ lastMetricsAt: NOW - 60_000 }),
+        app: app({ lastMetricsSteadyAt: STEADY - 60_000 }),
         pod: pod({ waiting: "CrashLoopBackOff" }),
       }).status,
     ).toBe("pod-failing");
     // 멈춤과 끊김은 재시작보다 먼저이고, 재시작 정보는 그대로 붙습니다.
     expect(
       judge({
-        app: app({ lastMetricsAt: NOW - 60_000 }),
+        app: app({ lastMetricsSteadyAt: STEADY - 60_000 }),
         pod: pod(crashed),
       }),
     ).toMatchObject({

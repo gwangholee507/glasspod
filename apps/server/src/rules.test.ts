@@ -11,14 +11,28 @@ import {
 import type { ConditionInput } from "./rules.js";
 
 const NOW = 1_000_000;
+// 판단용 시각입니다. 벽시계와 다른 값이라 두 시각을 섞으면 테스트가 실패합니다(docs/guides/T35.md).
+const STEADY = 500_000;
 const FRESH_MS = 15_000;
 
-function gauge(value: number, receivedAt = NOW - 1_000): LatestValue {
-  return { kind: "gauge", value, ts: receivedAt, receivedAt };
+function gauge(value: number, age = 1_000): LatestValue {
+  return {
+    kind: "gauge",
+    value,
+    ts: NOW - age,
+    receivedAt: NOW - age,
+    receivedSteadyAt: STEADY - age,
+  };
 }
 
-function counter(value: number, receivedAt = NOW - 1_000): LatestValue {
-  return { kind: "counter", value, ts: receivedAt, receivedAt };
+function counter(value: number, age = 1_000): LatestValue {
+  return {
+    kind: "counter",
+    value,
+    ts: NOW - age,
+    receivedAt: NOW - age,
+    receivedSteadyAt: STEADY - age,
+  };
 }
 
 export function appState(fields: Partial<AppState> = {}): AppState {
@@ -32,9 +46,11 @@ export function appState(fields: Partial<AppState> = {}): AppState {
     deletedAt: undefined,
     connected: true,
     connectedAt: 0,
+    connectedSteadyAt: 0,
     disconnectedAt: undefined,
     lastMessageAt: NOW - 1_000,
     lastMetricsAt: NOW - 1_000,
+    lastMetricsSteadyAt: STEADY - 1_000,
     lastSeq: 1,
     missed: 0,
     values: new Map(),
@@ -49,7 +65,7 @@ function input(fields: Partial<ConditionInput> = {}): ConditionInput {
     status: "ok",
     app: appState(),
     outliers: [],
-    now: NOW,
+    steadyNow: STEADY,
     freshMs: FRESH_MS,
     ...fields,
   };
@@ -59,52 +75,52 @@ describe("metricValue", () => {
   const app = appState({
     values: new Map([
       ["app.queue.length", gauge(120)],
-      ["app.old", gauge(5, NOW - 20_000)],
+      ["app.old", gauge(5, 20_000)],
       ["http.requests.errors_total", counter(900)],
     ]),
     increases: new Map([
       [
         "http.requests.errors_total",
         [
-          { at: NOW - 70_000, increase: 50 },
-          { at: NOW - 30_000, increase: 4 },
-          { at: NOW - 5_000, increase: 3 },
+          { steadyAt: STEADY - 70_000, increase: 50 },
+          { steadyAt: STEADY - 30_000, increase: 4 },
+          { steadyAt: STEADY - 5_000, increase: 3 },
         ],
       ],
     ]),
     errorEvents: [
-      { at: NOW - 90_000, count: 9 },
-      { at: NOW - 10_000, count: 6 },
+      { steadyAt: STEADY - 90_000, count: 9 },
+      { steadyAt: STEADY - 10_000, count: 6 },
     ],
   });
 
   it("reads the last gauge value", () => {
-    expect(metricValue(app, "app.queue.length", NOW, FRESH_MS)).toBe(120);
+    expect(metricValue(app, "app.queue.length", STEADY, FRESH_MS)).toBe(120);
   });
 
   it("reads a counter as its increase in the last 60 seconds", () => {
-    expect(metricValue(app, "http.requests.errors_total", NOW, FRESH_MS)).toBe(
-      7,
-    );
+    expect(
+      metricValue(app, "http.requests.errors_total", STEADY, FRESH_MS),
+    ).toBe(7);
   });
 
   it("reads event:error as error events in the last 60 seconds", () => {
-    expect(metricValue(app, "event:error", NOW, FRESH_MS)).toBe(6);
+    expect(metricValue(app, "event:error", STEADY, FRESH_MS)).toBe(6);
     expect(
       metricValue(
-        appState({ ...app, lastMetricsAt: NOW - 20_000 }),
+        appState({ ...app, lastMetricsSteadyAt: STEADY - 20_000 }),
         "event:error",
-        NOW,
+        STEADY,
         FRESH_MS,
       ),
     ).toBeUndefined();
   });
 
   it("has no value when it is old, unknown or there is no SDK", () => {
-    expect(metricValue(app, "app.old", NOW, FRESH_MS)).toBeUndefined();
-    expect(metricValue(app, "app.none", NOW, FRESH_MS)).toBeUndefined();
+    expect(metricValue(app, "app.old", STEADY, FRESH_MS)).toBeUndefined();
+    expect(metricValue(app, "app.none", STEADY, FRESH_MS)).toBeUndefined();
     expect(
-      metricValue(undefined, "app.queue.length", NOW, FRESH_MS),
+      metricValue(undefined, "app.queue.length", STEADY, FRESH_MS),
     ).toBeUndefined();
   });
 });

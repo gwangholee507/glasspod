@@ -53,28 +53,33 @@ export const HTTP_ERRORS_COUNTER = "http.requests.errors_total";
 
 // 목록 지표입니다. 지금 instance가 그 지표를 보내지 않았거나, 받은 지 freshMs보다 지났으면 필드가 없습니다
 // (docs/guides/T34.md 결정 4). freshMs는 '앱 멈춤 의심'과 같은 3 × max(주기, 1000ms)입니다.
+// steadyNow는 app의 …SteadyAt과 같은 판단용 시계입니다(docs/guides/T35.md).
 export function listMetrics(
   app: AppState | undefined,
-  now: number,
+  steadyNow: number,
   freshMs: number,
 ): PodListMetrics {
   const metrics: PodListMetrics = {};
   if (app === undefined) {
     return metrics;
   }
-  const since = now - freshMs;
+  const since = steadyNow - freshMs;
   for (const [field, name] of Object.entries(LIST_METRIC_NAMES) as [
     keyof typeof LIST_METRIC_NAMES,
     string,
   ][]) {
     const value = app.values.get(name);
-    if (value !== undefined && value.receivedAt >= since) {
+    if (value !== undefined && value.receivedSteadyAt >= since) {
       metrics[field] = value.value;
     }
   }
   const errors = app.values.get(HTTP_ERRORS_COUNTER);
-  if (errors !== undefined && errors.receivedAt >= since) {
-    metrics.http5xxPerMinute = recentIncrease(app, HTTP_ERRORS_COUNTER, now);
+  if (errors !== undefined && errors.receivedSteadyAt >= since) {
+    metrics.http5xxPerMinute = recentIncrease(
+      app,
+      HTTP_ERRORS_COUNTER,
+      steadyNow,
+    );
   }
   return metrics;
 }
@@ -148,7 +153,7 @@ export function podItem(
   entry: PodStatusEntry,
   summary: PodSummary | undefined,
   app: AppState | undefined,
-  now: number,
+  steadyNow: number,
   freshMs: number,
   outliers: readonly PodOutlier[] = [],
 ): PodItem {
@@ -164,7 +169,7 @@ export function podItem(
       : { restart: restartItem(entry.restart) }),
     ...(summary === undefined ? {} : { kube: kubeItem(summary) }),
     ...(app === undefined ? {} : { sdk: sdkItem(app) }),
-    metrics: listMetrics(app, now, freshMs),
+    metrics: listMetrics(app, steadyNow, freshMs),
     ...(outliers.length === 0 ? {} : { outliers: [...outliers] }),
   };
 }

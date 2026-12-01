@@ -9,6 +9,7 @@ import type {
   PodRef,
   SdkMessage,
 } from "@glasspod/protocol";
+import type { Clock } from "./clock.js";
 import type { PodSummary } from "./cluster.js";
 import { log } from "./log.js";
 import type { LogFields } from "./log.js";
@@ -34,17 +35,19 @@ export interface LatestValue {
   // SDK가 보낸 시각과 서버가 받은 시각입니다.
   ts: number;
   receivedAt: number;
+  // 받은 때의 판단용 시각입니다. 오래된 값인지 볼 때 씁니다(docs/guides/T35.md).
+  receivedSteadyAt: number;
 }
 
-// counter 하나의 증가량입니다. at은 서버가 받은 시각입니다.
+// counter 하나의 증가량입니다. steadyAt은 서버가 받은 때의 판단용 시각입니다.
 export interface CounterIncrease {
-  at: number;
+  steadyAt: number;
   increase: number;
 }
 
-// error 수준 event 하나의 count입니다. at은 서버가 받은 시각입니다.
+// error 수준 event 하나의 count입니다. steadyAt은 서버가 받은 때의 판단용 시각입니다.
 export interface ErrorEventCount {
-  at: number;
+  steadyAt: number;
   count: number;
 }
 
@@ -64,10 +67,13 @@ export interface AppState {
   // 그 연결이 열려 있는지와 시각(서버 시계)입니다.
   readonly connected: boolean;
   readonly connectedAt: number;
+  readonly connectedSteadyAt: number;
   readonly disconnectedAt: number | undefined;
   // 그 연결에서 마지막으로 메시지(종류 상관없음)와 metrics를 받은 시각입니다.
+  // …SteadyAt은 그때의 판단용 시각입니다. 침묵 시간과 오래된 값은 이것으로 잽니다(docs/guides/T35.md).
   readonly lastMessageAt: number;
   readonly lastMetricsAt: number | undefined;
+  readonly lastMetricsSteadyAt: number | undefined;
   // 그 instance의 마지막 seq와, seq 빈틈으로 빠진 메시지 수입니다.
   readonly lastSeq: number;
   readonly missed: number;
@@ -91,9 +97,11 @@ interface TrackedState {
   deletedAt: number | undefined;
   connected: boolean;
   connectedAt: number;
+  connectedSteadyAt: number;
   disconnectedAt: number | undefined;
   lastMessageAt: number;
   lastMetricsAt: number | undefined;
+  lastMetricsSteadyAt: number | undefined;
   lastSeq: number;
   missed: number;
   values: Map<string, LatestValue>;
@@ -113,12 +121,13 @@ export class AppStates {
 
   constructor(
     private readonly store: Store,
-    private readonly now: () => number = Date.now,
+    private readonly clock: Clock,
   ) {}
 
   // hello를 받아들인 연결입니다. 같은 Pod의 예전 연결이 있어도 이 연결이 지금 상태를 이어받습니다.
   connect(connection: AppConnection): void {
-    const at = this.now();
+    const at = this.clock.wall();
+    const steadyAt = this.clock.steady();
     const { hello } = connection;
     const key = podKey(hello.pod);
     const previous = this.states.get(key);
@@ -136,9 +145,11 @@ export class AppStates {
         deletedAt: undefined,
         connected: true,
         connectedAt: at,
+        connectedSteadyAt: steadyAt,
         disconnectedAt: undefined,
         lastMessageAt: at,
         lastMetricsAt: undefined,
+        lastMetricsSteadyAt: undefined,
         lastSeq: hello.seq,
         missed: 0,
         values: new Map(),
@@ -165,12 +176,14 @@ export class AppStates {
       state.missed = 0;
       state.values.clear();
       state.lastMetricsAt = undefined;
+      state.lastMetricsSteadyAt = undefined;
     } else {
       // 같은 instance가 다시 붙음. 끊기기 직전에 보낸 것을 잃었으면 hello의 seq에 빈틈이 보입니다.
       newInstance = false;
       state = previous;
       this.checkSeq(state, hello.seq);
       state.lastMetricsAt = undefined;
+      state.lastMetricsSteadyAt = undefined;
     }
 
     state.connection = connection;
@@ -178,6 +191,7 @@ export class AppStates {
     state.app = hello.app;
     state.connected = true;
     state.connectedAt = at;
+    state.connectedSteadyAt = steadyAt;
     state.disconnectedAt = undefined;
     state.lastMessageAt = at;
 
@@ -198,7 +212,8 @@ export class AppStates {
 
   // hello 뒤에 받은 올바른 메시지입니다. 예전 연결에서 온 것은 기록만 하고 지금 상태는 바꾸지 않습니다.
   receive(connection: AppConnection, message: SdkMessage): void {
-    const at = this.now();
+    const at = this.clock.wall();
+    const steadyAt = this.clock.steady();
     const state = this.states.get(podKey(connection.hello.pod));
     const current = state !== undefined && state.connection === connection;
     if (current) {
@@ -212,16 +227,23 @@ export class AppStates {
         state,
         message,
         at,
+        steadyAt,
       );
     } else if (message.type === "event") {
-      this.recordEvent(connection, current ? state : undefined, message, at);
+      this.recordEvent(
+        connection,
+        current ? state : undefined,
+        message,
+        at,
+        steadyAt,
+      );
     }
     // response와 무시한 두 번째 hello는 seq만 봅니다. snapshot은 보관하지 않습니다(T09).
   }
 
   // 연결이 끝났습니다. 지금 상태를 이어받은 연결일 때만 끊김으로 봅니다.
   disconnect(connection: AppConnection, code: number): void {
-    const at = this.now();
+    const at = this.clock.wall();
     const state = this.states.get(podKey(connection.hello.pod));
     if (state === undefined || state.connection !== connection) {
       return;
@@ -244,7 +266,7 @@ export class AppStates {
   // 쿠버네티스에서 Pod가 지워졌습니다. 마지막 요약을 30분 남깁니다(ClusterState는 바로 뺌).
   // 지금 상태가 있으면 지워진 시각을 적어 상태 판단(T13)이 '종료됨'으로 보게 합니다.
   podDeleted(summary: PodSummary): void {
-    const at = this.now();
+    const at = this.clock.wall();
     const pod = { namespace: summary.namespace, name: summary.name };
     const state = this.states.get(podKey(pod));
     if (state !== undefined) {
@@ -266,8 +288,9 @@ export class AppStates {
   }
 
   // 30분 지난 기록과, 연결이 끊긴 채 30분 지난 Pod의 지금 상태를 지웁니다.
+  // 저장소 기록과 같은 기준이라 벽시계로 셉니다(docs/guides/T35.md 결정 12).
   async prune(): Promise<void> {
-    const before = this.now() - RETENTION_MS;
+    const before = this.clock.wall() - RETENTION_MS;
     for (const [key, state] of this.states) {
       if (
         !state.connected &&
@@ -358,6 +381,7 @@ export class AppStates {
     known: TrackedState | undefined,
     message: MetricsMessage,
     at: number,
+    steadyAt: number,
   ): void {
     const { hello } = connection;
     const values: StoredMetric[] = [];
@@ -404,7 +428,7 @@ export class AppStates {
           } else {
             stored.increase = metric.value - previous.value;
           }
-          recordIncrease(current, metric.name, at, stored.increase);
+          recordIncrease(current, metric.name, steadyAt, stored.increase);
         }
       }
       values.push(stored);
@@ -415,12 +439,14 @@ export class AppStates {
           value: metric.value,
           ts: message.ts,
           receivedAt: at,
+          receivedSteadyAt: steadyAt,
         });
       }
     }
 
     if (current !== undefined) {
       current.lastMetricsAt = at;
+      current.lastMetricsSteadyAt = steadyAt;
     }
     const fields: LogFields = {
       pod: podLabel(hello.pod),
@@ -461,10 +487,11 @@ export class AppStates {
     current: TrackedState | undefined,
     message: EventMessage,
     at: number,
+    steadyAt: number,
   ): void {
     const { hello } = connection;
     if (current !== undefined && message.level === "error") {
-      recordErrorEvent(current, at, message.count);
+      recordErrorEvent(current, steadyAt, message.count);
     }
     this.write(
       "events",
@@ -496,28 +523,28 @@ export class AppStates {
   }
 }
 
-// counter의 최근 INCREASE_WINDOW_MS 증가량 합입니다(서버가 받은 시각 기준). 목록의 5xx/분과 지표 비교가 씁니다.
+// counter의 최근 INCREASE_WINDOW_MS 증가량 합입니다(서버가 받은 때의 판단용 시각 기준). 목록의 5xx/분과 지표 비교가 씁니다.
 export function recentIncrease(
   app: AppState,
   name: string,
-  now: number,
+  steadyNow: number,
 ): number {
-  const since = now - INCREASE_WINDOW_MS;
+  const since = steadyNow - INCREASE_WINDOW_MS;
   let sum = 0;
   for (const entry of app.increases.get(name) ?? []) {
-    if (entry.at >= since) {
+    if (entry.steadyAt >= since) {
       sum += entry.increase;
     }
   }
   return sum;
 }
 
-// error 수준 event의 최근 INCREASE_WINDOW_MS count 합입니다(서버가 받은 시각 기준, docs/guides/T34.md 결정 13).
-export function recentErrorEvents(app: AppState, now: number): number {
-  const since = now - INCREASE_WINDOW_MS;
+// error 수준 event의 최근 INCREASE_WINDOW_MS count 합입니다(서버가 받은 때의 판단용 시각 기준, docs/guides/T34.md 결정 13).
+export function recentErrorEvents(app: AppState, steadyNow: number): number {
+  const since = steadyNow - INCREASE_WINDOW_MS;
   let sum = 0;
   for (const entry of app.errorEvents) {
-    if (entry.at >= since) {
+    if (entry.steadyAt >= since) {
       sum += entry.count;
     }
   }
@@ -528,7 +555,7 @@ export function recentErrorEvents(app: AppState, now: number): number {
 function recordIncrease(
   state: TrackedState,
   name: string,
-  at: number,
+  steadyAt: number,
   increase: number,
 ): void {
   let list = state.increases.get(name);
@@ -536,10 +563,13 @@ function recordIncrease(
     list = [];
     state.increases.set(name, list);
   }
-  list.push({ at, increase });
-  const before = at - INCREASE_WINDOW_MS;
+  list.push({ steadyAt, increase });
+  const before = steadyAt - INCREASE_WINDOW_MS;
   let index = 0;
-  while (index < list.length && (list[index] as CounterIncrease).at < before) {
+  while (
+    index < list.length &&
+    (list[index] as CounterIncrease).steadyAt < before
+  ) {
     index += 1;
   }
   if (index > 0) {
@@ -550,14 +580,17 @@ function recordIncrease(
 // error 수준 event의 count를 넣고 INCREASE_WINDOW_MS보다 오래된 것을 지웁니다.
 function recordErrorEvent(
   state: TrackedState,
-  at: number,
+  steadyAt: number,
   count: number,
 ): void {
   const list = state.errorEvents;
-  list.push({ at, count });
-  const before = at - INCREASE_WINDOW_MS;
+  list.push({ steadyAt, count });
+  const before = steadyAt - INCREASE_WINDOW_MS;
   let index = 0;
-  while (index < list.length && (list[index] as ErrorEventCount).at < before) {
+  while (
+    index < list.length &&
+    (list[index] as ErrorEventCount).steadyAt < before
+  ) {
     index += 1;
   }
   if (index > 0) {

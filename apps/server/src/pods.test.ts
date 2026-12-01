@@ -7,6 +7,8 @@ import type {
 } from "@glasspod/protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PodSummary } from "./cluster.js";
+import { fakeClock } from "./fake-clock.js";
+import type { FakeClock } from "./fake-clock.js";
 import {
   AppStates,
   INCREASE_WINDOW_MS,
@@ -59,11 +61,11 @@ function event(seq: number, ts: number): EventMessage {
 function setup(): {
   apps: AppStates;
   store: MemoryStore;
-  clock: { now: number };
+  clock: FakeClock;
 } {
-  const clock = { now: 10_000 };
+  const clock = fakeClock(10_000);
   const store = new MemoryStore();
-  return { apps: new AppStates(store, () => clock.now), store, clock };
+  return { apps: new AppStates(store, clock), store, clock };
 }
 
 async function storedMetrics(store: MemoryStore): Promise<StoredMetric[][]> {
@@ -118,6 +120,7 @@ describe("AppStates", () => {
       value: 42,
       ts: 1_001,
       receivedAt: 15_000,
+      receivedSteadyAt: clock.steady(),
     });
 
     clock.now = 20_000;
@@ -261,7 +264,7 @@ describe("AppStates", () => {
     clock.now += INCREASE_WINDOW_MS + 1;
     apps.receive(first, metrics(3, [counter("http.requests.errors_total", 6)]));
     expect(apps.get(POD)?.increases.get("http.requests.errors_total")).toEqual([
-      { at: clock.now, increase: 1 },
+      { steadyAt: clock.steady(), increase: 1 },
     ]);
 
     // 새 instance의 첫 값은 리셋이라 그 값만큼 늘어난 것으로 셉니다. 앞의 증가량도 1분 동안 남습니다.
@@ -274,13 +277,14 @@ describe("AppStates", () => {
       metrics(1, [counter("http.requests.errors_total", 2)]),
     );
     expect(apps.get(POD)?.increases.get("http.requests.errors_total")).toEqual([
-      { at: clock.now - 1_000, increase: 1 },
-      { at: clock.now, increase: 2 },
+      { steadyAt: clock.steady() - 1_000, increase: 1 },
+      { steadyAt: clock.steady(), increase: 2 },
     ]);
   });
 
   it("keeps error event counts of the last minute for exceptions per minute", () => {
     const { apps, clock } = setup();
+    const start = clock.steady();
     const first = connection("a");
     apps.connect(first);
     apps.receive(first, { ...event(1, 9_000), count: 40 });
@@ -290,11 +294,11 @@ describe("AppStates", () => {
     apps.receive(first, { ...event(3, 39_000), count: 10 });
     const state = apps.get(POD);
     expect(state?.errorEvents).toEqual([
-      { at: 10_000, count: 40 },
-      { at: 40_000, count: 10 },
+      { steadyAt: start, count: 40 },
+      { steadyAt: start + 30_000, count: 10 },
     ]);
     expect(
-      recentErrorEvents(state as NonNullable<typeof state>, clock.now),
+      recentErrorEvents(state as NonNullable<typeof state>, clock.steady()),
     ).toBe(50);
 
     // 예전 연결의 event는 기록만 합니다. instance가 바뀌어도 1분 동안 남고, 넣을 때 60초 지난 것을 지웁니다.
@@ -304,14 +308,17 @@ describe("AppStates", () => {
     apps.receive(first, { ...event(4, 70_000), count: 99 });
     apps.receive(second, { ...event(1, 70_000), count: 2 });
     expect(apps.get(POD)?.errorEvents).toEqual([
-      { at: 40_000, count: 10 },
-      { at: 71_000, count: 2 },
+      { steadyAt: start + 30_000, count: 10 },
+      { steadyAt: start + 61_000, count: 2 },
     ]);
     expect(
-      recentErrorEvents(state as NonNullable<typeof state>, clock.now),
+      recentErrorEvents(state as NonNullable<typeof state>, clock.steady()),
     ).toBe(12);
     expect(
-      recentErrorEvents(state as NonNullable<typeof state>, clock.now + 30_000),
+      recentErrorEvents(
+        state as NonNullable<typeof state>,
+        clock.steady() + 30_000,
+      ),
     ).toBe(2);
   });
 

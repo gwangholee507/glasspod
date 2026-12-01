@@ -9,6 +9,7 @@ import { ActionService } from "./actions.js";
 import { AGENT_PATH, attachAgentServer } from "./agent.js";
 import { AgentRegistry } from "./agents.js";
 import { createApp } from "./app.js";
+import { createClock } from "./clock.js";
 import { PodFeed } from "./feed.js";
 import { OutlierMonitor } from "./outliers.js";
 import { ClusterState } from "./cluster.js";
@@ -63,8 +64,14 @@ function createStore(kind: StoreKind): Store {
 const agents = new AgentRegistry();
 // SDK에서 받은 기록(지표·event·연결)과 지워진 Pod를 30분 들고 있는 저장소입니다.
 const store = createStore(config.store);
+// 판단용 시각은 같은 시계끼리만 견줄 수 있으므로 하나를 만들어 모두에게 줍니다(docs/guides/T35.md 결정 5, 7).
+const clock = createClock({
+  onPause: (skippedMs) => {
+    log.warn("server paused", { skippedMs: Math.round(skippedMs) });
+  },
+});
 // SDK 쪽 Pod별 지금 상태입니다. 받은 메시지를 기록으로 바꿔 저장소에 넣습니다. T13 상태 판단이 읽습니다.
-const apps = new AppStates(store);
+const apps = new AppStates(store, clock);
 // 쿠버네티스 watch가 채우는 지금 상태입니다. T13 상태 판단과 T14 조회 API가 읽습니다.
 const cluster = new ClusterState();
 // SDK 상태와 쿠버네티스 상태를 합친 Pod별 판단입니다. 판단이 바뀌면 저장소에 남깁니다.
@@ -73,6 +80,7 @@ const statuses = new StatusMonitor({
   cluster,
   store,
   metricsIntervalMs: config.metricsIntervalMs,
+  clock,
 });
 // 같은 Deployment의 다른 Pod와 지표를 비교해 눈에 띄게 높은 값을 찾습니다(docs/guides/T34.md). 판단과 따로입니다.
 const outliers = new OutlierMonitor({
@@ -80,6 +88,7 @@ const outliers = new OutlierMonitor({
   apps,
   cluster,
   metricsIntervalMs: config.metricsIntervalMs,
+  clock,
 });
 // 판단 주기마다 만드는 웹 화면용 목록과, 그 변화를 받는 SSE 연결입니다.
 const feed = new PodFeed({
@@ -89,6 +98,7 @@ const feed = new PodFeed({
   namespaces: config.namespaces,
   actionNamespaces: config.actionNamespaces,
   metricsIntervalMs: config.metricsIntervalMs,
+  clock,
   outliers,
   // 규칙 엔진은 조치(actions)를 쓰므로 아래에서 만듭니다. 판단 주기에만 부르므로 그때는 만들어져 있습니다.
   rules: { view: () => rules.view() },
@@ -119,6 +129,7 @@ const rules = new RuleEngine({
   namespaces: config.namespaces,
   actionNamespaces: config.actionNamespaces,
   metricsIntervalMs: config.metricsIntervalMs,
+  clock,
   onFiring: (firing) => feed.queueRuleFiring(firing),
 });
 // Pod가 지워지면 마지막 요약을 남기고, 그 Pod의 SDK 연결이 남아 있으면 닫습니다(docs/guides/T13.md 결정 4).

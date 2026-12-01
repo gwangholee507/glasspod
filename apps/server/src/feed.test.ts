@@ -8,6 +8,7 @@ import type {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClusterState } from "./cluster.js";
 import type { PodSummary } from "./cluster.js";
+import { fakeClock } from "./fake-clock.js";
 import { PodFeed, filterChanges, rulesIn } from "./feed.js";
 import { AppStates } from "./pods.js";
 import type { AppConnection } from "./pods.js";
@@ -45,16 +46,16 @@ function summary(namespace: string, name: string): PodSummary {
 }
 
 function setup(namespaces: string[] = ["shop"]) {
-  const clock = { now: 10_000 };
+  const clock = fakeClock(10_000);
   const store = new MemoryStore();
-  const apps = new AppStates(store, () => clock.now);
+  const apps = new AppStates(store, clock);
   const cluster = new ClusterState();
   const statuses = new StatusMonitor({
     apps,
     cluster,
     store,
     metricsIntervalMs: 5000,
-    now: () => clock.now,
+    clock,
   });
   const feed = new PodFeed({
     statuses,
@@ -62,7 +63,7 @@ function setup(namespaces: string[] = ["shop"]) {
     cluster,
     namespaces,
     metricsIntervalMs: 5000,
-    now: () => clock.now,
+    clock,
   });
   const tick = () => feed.refresh(statuses.evaluate());
   return { clock, apps, cluster, statuses, feed, tick };
@@ -76,6 +77,27 @@ describe("PodFeed", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("keeps list metrics when the wall clock jumps and drops them after three periods", () => {
+    const { apps, cluster, clock, feed, tick } = setup();
+    const pod = { namespace: "shop", name: "orders-1" };
+    cluster.pods.set(summary(pod.namespace, pod.name));
+    const conn = connection(pod);
+    apps.connect(conn);
+    apps.receive(conn, {
+      type: "metrics",
+      seq: 1,
+      ts: 1,
+      values: [{ name: "runtime.heap.used_bytes", kind: "gauge", value: 42 }],
+    });
+    tick();
+    clock.jumpWall(326_000);
+    expect(tick()).toMatchObject({ serverTime: 336_000, pods: [] });
+    expect(feed.list().pods[0]?.metrics).toEqual({ heapUsedBytes: 42 });
+    clock.now += 15_001;
+    tick();
+    expect(feed.list().pods[0]?.metrics).toEqual({});
   });
 
   it("sends new pods once and then only what changed", () => {
@@ -220,7 +242,7 @@ describe("PodFeed actions", () => {
   });
 
   it("lists the action namespaces", () => {
-    const { statuses, apps, cluster } = setup();
+    const { clock, statuses, apps, cluster } = setup();
     const feed = new PodFeed({
       statuses,
       apps,
@@ -228,6 +250,7 @@ describe("PodFeed actions", () => {
       namespaces: ["shop", "pay"],
       actionNamespaces: ["shop"],
       metricsIntervalMs: 5000,
+      clock,
     });
     expect(feed.list().actionNamespaces).toEqual(["shop"]);
     expect(feed.list("pay").actionNamespaces).toEqual(["shop"]);
@@ -269,7 +292,7 @@ describe("PodFeed rules", () => {
   }
 
   it("sends the rule view only when it changed, and firings once", () => {
-    const { statuses, apps, cluster } = setup();
+    const { clock, statuses, apps, cluster } = setup();
     const view = { current: ruleView(0) };
     const feed = new PodFeed({
       statuses,
@@ -277,6 +300,7 @@ describe("PodFeed rules", () => {
       cluster,
       namespaces: ["shop"],
       metricsIntervalMs: 5000,
+      clock,
       rules: { view: () => view.current },
     });
     expect(feed.refresh().rules).toEqual(ruleView(0));
