@@ -36,6 +36,8 @@ import {
   seriesPods,
   statusChangeItem,
 } from "./views.js";
+import { mountWeb } from "./web.js";
+import type { WebFiles } from "./web.js";
 
 // 판단 변화 조회가 돌려주는 최대 건수입니다. 넘으면 최근 것만 돌려줍니다(결정 14).
 export const MAX_STATUS_CHANGES_RESPONSE = 2_000;
@@ -53,6 +55,8 @@ export interface AppDependencies {
   rules?: { view(): RulesView };
   // 시계열의 끊김 기준(3주기)에 씁니다(docs/guides/T19.md 결정 6).
   metricsIntervalMs: number;
+  // 있으면 웹 화면 빌드 결과도 제공합니다(docs/guides/T20.md). 없으면 API만 받습니다.
+  web?: WebFiles;
   now?: () => number;
 }
 
@@ -323,6 +327,11 @@ export function createApp(deps: AppDependencies): Express {
       `no API route for ${request.method} ${request.path}`,
     );
   });
+
+  // 웹 화면 파일과 화면 주소입니다. /api의 404 뒤에 붙여 /api, /health는 건드리지 않습니다(docs/guides/T20.md 결정 5).
+  if (deps.web !== undefined) {
+    mountWeb(app, deps.web);
+  }
 
   // 처리하지 못한 예외입니다. Express 기본 처리기의 HTML 대신 JSON으로 답합니다.
   app.use(

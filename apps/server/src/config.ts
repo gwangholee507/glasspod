@@ -21,6 +21,9 @@ export interface ServerConfig {
   // 자동 규칙 파일(YAML)의 경로입니다. 없으면 규칙이 꺼져 있습니다(docs/guides/T28.md 결정 1).
   // 클러스터에서는 ConfigMap glasspod-rules를 붙인 /etc/glasspod/rules/rules.yaml입니다.
   rulesFile: string | undefined;
+  // 웹 화면 빌드 결과(apps/web/dist)가 있는 폴더입니다. 없으면 웹 화면을 제공하지 않고 API만 받습니다(docs/guides/T20.md 결정 1).
+  // 폴더인지는 시작할 때 web.ts의 loadWebFiles가 확인합니다. 서버 이미지는 /app/apps/web/dist를 줍니다.
+  webDir: string | undefined;
 }
 
 // 쿠버네티스 namespace 이름 규칙(DNS-1123 label)입니다.
@@ -159,5 +162,6 @@ export function loadConfig(env: Env): ServerConfig {
     kubeContext: readOptionalText(env, "GLASSPOD_KUBE_CONTEXT"),
     store: readChoice(env, "GLASSPOD_STORE", STORE_KINDS, "memory"),
     rulesFile: readOptionalText(env, "GLASSPOD_RULES_FILE"),
+    webDir: readOptionalText(env, "GLASSPOD_WEB_DIR"),
   };
 }

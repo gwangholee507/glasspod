@@ -3,6 +3,8 @@
 // 끊기면 브라우저(EventSource)가 3초 뒤 다시 붙고, 서버가 pods부터 다시 보냅니다.
 // 다시 붙을 때 SSE가 아닌 응답(개발 서버 프록시의 502, 서버의 503)을 받으면 EventSource는 더 시도하지 않으므로,
 // 그때는 이 훅이 3초부터 30초까지 늘려 가며 새로 엽니다.
+// 연결이 반쯤 열린 채 멈추면 EventSource는 오류를 내지 않습니다. 서버가 15초마다 보내는 ping을 포함해 45초 동안
+// 아무 이벤트도 없으면 이 훅이 연결을 닫고 새로 엽니다(docs/guides/T20.md 결정 2).
 import { useEffect, useState } from "react";
 import type {
   ActionItem,
@@ -16,6 +18,8 @@ import type {
   RulesView,
 } from "@glasspod/protocol";
 import { streamPath } from "./pods.js";
+import { createStreamWatchdog } from "./streamWatchdog.js";
+import type { StreamWatchdog } from "./streamWatchdog.js";
 
 // 스트림으로 받은 판단 변화와 조치를 들고 있는 최대 수입니다. 넘으면 오래된 것부터 버립니다.
 export const MAX_STREAM_STATUS_CHANGES = 500;
@@ -174,6 +178,7 @@ export function usePodStream(namespace?: string): PodStream {
     });
     let source: EventSource | undefined;
     let reopenTimer: ReturnType<typeof setTimeout> | undefined;
+    let watchdog: StreamWatchdog | undefined;
     let failures = 0;
 
     // 서버가 만든 본문이라 검증하지 않고 타입만 붙입니다(T17 결정 12). JSON이 아니면 그 이벤트는 버립니다.
@@ -188,7 +193,18 @@ export function usePodStream(namespace?: string): PodStream {
     const open = () => {
       const current = new EventSource(streamPath(namespace));
       source = current;
+      // 연결이 열린 뒤 아무 이벤트도 없으면 닫고 새로 엽니다. 연결이 끊긴 동안(error)은 EventSource가 다시 붙으므로 쉽니다.
+      const guard = createStreamWatchdog(() => {
+        current.close();
+        setStreamed((previous) => ({ ...previous, status: "reconnecting" }));
+        failures += 1;
+        reopenTimer = setTimeout(open, reopenDelayMs(failures));
+      });
+      watchdog = guard;
+      current.addEventListener("open", () => guard.touch());
+      current.addEventListener("ping", () => guard.touch());
       current.addEventListener("pods", (event) => {
+        guard.touch();
         const list = parse<PodListBody>(event);
         if (list !== undefined) {
           failures = 0;
@@ -201,6 +217,7 @@ export function usePodStream(namespace?: string): PodStream {
         }
       });
       current.addEventListener("changes", (event) => {
+        guard.touch();
         const changes = parse<PodListChanges>(event);
         if (changes !== undefined) {
           setStreamed((previous) =>
@@ -214,6 +231,7 @@ export function usePodStream(namespace?: string): PodStream {
         }
       });
       current.addEventListener("error", () => {
+        guard.stop();
         setStreamed((previous) => ({ ...previous, status: "reconnecting" }));
         if (current.readyState === EventSource.CLOSED) {
           failures += 1;
@@ -225,6 +243,7 @@ export function usePodStream(namespace?: string): PodStream {
     open();
     return () => {
       clearTimeout(reopenTimer);
+      watchdog?.stop();
       source?.close();
     };
   }, [namespace]);

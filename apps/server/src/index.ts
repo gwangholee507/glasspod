@@ -1,4 +1,4 @@
-// Glasspod 서버를 시작합니다. HTTP(/health, /api)와 SDK WebSocket(/agent)을 같은 포트에서 받습니다.
+// Glasspod 서버를 시작합니다. HTTP(/health, /api, GLASSPOD_WEB_DIR이 있으면 웹 화면)와 SDK WebSocket(/agent)을 같은 포트에서 받습니다.
 // 쿠버네티스 watch는 그 뒤에서 시작합니다(docs/guides/T12.md). Pod 상태 판단은 1초마다 합니다(docs/guides/T13.md).
 // 판단 뒤에 웹 화면용 목록을 다시 만들어 바뀐 것을 SSE로 보냅니다(docs/guides/T14.md).
 // 조치는 GLASSPOD_ACTION_NAMESPACES의 namespace에서만 실행합니다(docs/guides/T21.md).
@@ -27,6 +27,8 @@ import { MemoryStore } from "./store/memory.js";
 import { StreamHub } from "./stream.js";
 import type { Store, StoreKind } from "./store/store.js";
 import { ClusterWatcher } from "./watch.js";
+import { loadWebFiles } from "./web.js";
+import type { WebFiles } from "./web.js";
 
 // 종료 신호를 받은 뒤 이 시간 안에 정리가 끝나지 않으면 강제로 끝냅니다.
 const SHUTDOWN_TIMEOUT_MS = 5_000;
@@ -40,8 +42,11 @@ let config: ServerConfig;
 // 쿠버네티스에 붙을 설정입니다. 정하지 않았으면 watch 없이 SDK 연결만 받습니다.
 let kubeSource: KubeSource;
 let kube: KubeConnection | undefined;
+// 웹 화면 빌드 결과입니다. GLASSPOD_WEB_DIR가 없으면 화면 없이 API만 받습니다(docs/guides/T20.md 결정 1).
+let web: WebFiles | undefined;
 try {
   config = loadConfig(process.env);
+  web = config.webDir === undefined ? undefined : loadWebFiles(config.webDir);
   kubeSource = chooseKubeSource(config.kubeContext, process.env);
   if (kubeSource.kind !== "disabled") {
     kube = loadKubeConfig(kubeSource);
@@ -163,6 +168,7 @@ const server = createServer(
     actions,
     rules,
     metricsIntervalMs: config.metricsIntervalMs,
+    ...(web === undefined ? {} : { web }),
   }),
 );
 const agentServer = attachAgentServer(server, config, agents, apps);
@@ -198,6 +204,8 @@ server.listen(config.port, () => {
     // 비면 조치가 꺼져 있습니다(docs/guides/T21.md 결정 2).
     actionNamespaces: config.actionNamespaces.join(",") || "none",
     rulesFile: config.rulesFile ?? "none",
+    // 웹 화면을 제공하는 폴더입니다. none이면 API만 받습니다(docs/guides/T20.md 결정 10).
+    webDir: web?.dir ?? "none",
   });
   rulesSource.start();
   // 서버 시작을 기다리게 하지 않습니다. 클러스터에 닿지 않으면 watch가 스스로 다시 시도합니다.

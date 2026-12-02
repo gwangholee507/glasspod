@@ -94,10 +94,9 @@ npm run demo:image && npm run server:image
 kubectl apply -f deploy/demo/         # 데모 앱 Pod 3개 + Service + 부하 Pod(초당 20건)
 kubectl apply -f deploy/server/       # 서버 + ServiceAccount + Role
 kubectl -n glasspod port-forward service/glasspod-server 8080:8080
-npm run dev:web                       # 다른 터미널에서
 ```
 
-`http://localhost:5173/?namespace=glasspod-demo`를 엽니다.
+`http://localhost:8080/?namespace=glasspod-demo`를 엽니다. 서버 이미지에 웹 화면이 들어 있어 화면과 API가 같은 주소입니다. 화면을 고치며 볼 때는 다른 터미널에서 `npm run dev:web`을 띄우고 `http://localhost:5173/?namespace=glasspod-demo`를 엽니다(`/api`는 8080으로 넘어감).
 
 ### 고장 일으켜 보기
 
@@ -163,6 +162,7 @@ env:
 | `GLASSPOD_HEARTBEAT_INTERVAL_MS` | `15000` | 서버 heartbeat 주기 |
 | `GLASSPOD_STORE` | `memory` | 기록 저장소 (지금은 `memory`만) |
 | `GLASSPOD_RULES_FILE` | 없음 (자동 규칙 꺼짐) | 자동 규칙 YAML 파일. 클러스터에서는 ConfigMap `glasspod-rules`([deploy/server/rules.yaml](deploy/server/rules.yaml))를 붙인 파일이고 5초마다 다시 읽음 |
+| `GLASSPOD_WEB_DIR` | 없음 (화면 없이 API만) | 서버가 함께 제공할 웹 화면 빌드 결과 폴더(`apps/web/dist`). 폴더가 아니거나 `index.html`이 없으면 시작하지 않음. 서버 이미지는 `/app/apps/web/dist`를 줌 |
 
 웹 개발 서버는 `/api` 요청을 `GLASSPOD_WEB_PROXY_TARGET`(기본 `http://localhost:8080`)으로 넘깁니다.
 
@@ -199,7 +199,7 @@ npm run generate      # 프로토콜 스키마에서 타입 다시 만들기
 - [x] 웹 화면: Pod 목록 · 상세, 조치 기록, 격리된 Pod
 - [x] 수동 조치: Pod 재시작, 트래픽에서 빼기(격리), 스케일 조정
 - [x] 데모 앱과 로컬 클러스터 배포
-- [ ] 서버가 웹 화면을 함께 제공
+- [x] 서버가 웹 화면을 함께 제공(이미지에 넣고 port-forward 하나로 열기)
 - [x] 첫 마일스톤: 대표 시나리오를 로컬 클러스터에서 처음부터 끝까지 점검
 - [x] 상태 판단 시나리오 점검: 막힘, 예외 폭주, 크래시, CrashLoopBackOff, OOM, 서버 재시작
 - [x] 자동 규칙(알림만 → 자동)

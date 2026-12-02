@@ -333,7 +333,8 @@ export interface MetricSeriesBody {
 }
 
 // SSE(GET /api/stream)의 이벤트 이름입니다. 처음에 pods 한 번, 그 뒤 바뀐 것이 있을 때마다 changes입니다.
-export type PodStreamEvent = "pods" | "changes";
+// ping은 조용할 때 15초마다 오고 data는 {}입니다. 화면이 연결이 멈춘 것을 알아채는 데 씁니다(docs/guides/T20.md 결정 2).
+export type PodStreamEvent = "pods" | "changes" | "ping";
 
 // SSE의 changes 이벤트입니다. 한 판단 주기의 변화를 한 번에 보냅니다.
 export interface PodListChanges {

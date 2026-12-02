@@ -14,7 +14,9 @@ import type { LogFields } from "./log.js";
 export const MAX_STREAMS = 20;
 // 소켓에 쌓인 데이터가 이보다 많으면 느린 연결로 보고 끊습니다.
 export const MAX_STREAM_BUFFER_BYTES = 1024 * 1024;
-// 조용할 때도 이 주기로 주석 줄을 보내 중간의 프록시가 연결을 끊지 않게 합니다.
+// 조용할 때도 이 주기로 ping 이벤트를 보냅니다. 중간의 프록시가 연결을 끊지 않게 하고, 화면이 연결이 멈춘 것을 알아챌 수 있게 합니다.
+// 주석 줄(': keepalive')은 브라우저가 자바스크립트에 알리지 않아 화면이 알 수 없었습니다(docs/guides/T20.md 결정 2).
+// 화면은 이 주기의 3배(45초) 동안 아무 이벤트도 없으면 연결을 다시 엽니다. 웹의 STREAM_STALL_LIMIT_MS와 함께 고칩니다.
 export const KEEPALIVE_INTERVAL_MS = 15_000;
 // 브라우저(EventSource)가 끊긴 뒤 다시 붙기까지 기다리는 시간입니다.
 export const RETRY_MS = 3_000;
@@ -32,6 +34,9 @@ export const STREAM_HEADERS = {
 export function formatEvent(event: PodStreamEvent, data: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
+
+// 조용할 때 보내는 이벤트입니다. EventSource는 data가 없는 이벤트를 전하지 않으므로 빈 객체를 싣습니다.
+export const PING_EVENT = formatEvent("ping", {});
 
 // 쓰기 대상입니다. Node의 ServerResponse가 이 모양입니다.
 export interface StreamTarget {
@@ -186,7 +191,7 @@ export class StreamHub {
     }
     this.keepaliveTimer = setInterval(() => {
       for (const stream of [...this.streams]) {
-        this.send(stream, ": keepalive\n\n");
+        this.send(stream, PING_EVENT);
       }
     }, this.keepaliveMs);
     this.keepaliveTimer.unref();

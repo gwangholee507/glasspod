@@ -28,6 +28,16 @@ describe("loadConfig action namespaces", () => {
   });
 });
 
+describe("loadConfig web dir", () => {
+  it("serves no web files without GLASSPOD_WEB_DIR and reads the path", () => {
+    expect(loadConfig({}).webDir).toBeUndefined();
+    expect(loadConfig({ GLASSPOD_WEB_DIR: " " }).webDir).toBeUndefined();
+    expect(loadConfig({ GLASSPOD_WEB_DIR: "../web/dist" }).webDir).toBe(
+      "../web/dist",
+    );
+  });
+});
+
 describe("loadConfig rules file", () => {
   it("turns rules off without GLASSPOD_RULES_FILE and reads the path", () => {
     expect(loadConfig({}).rulesFile).toBeUndefined();

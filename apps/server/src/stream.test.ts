@@ -138,7 +138,7 @@ describe("StreamHub", () => {
     expect(hub.full).toBe(true);
   });
 
-  it("sends keepalive while streams are open", () => {
+  it("sends a ping event while streams are open", () => {
     vi.useFakeTimers();
     const hub = new StreamHub({ keepaliveMs: 1_000 });
     const target = new FakeTarget();
@@ -147,16 +147,18 @@ describe("StreamHub", () => {
       { remote: "::1", namespace: undefined },
       LIST,
     );
+    const pings = () => target.events().filter(([name]) => name === "ping");
     vi.advanceTimersByTime(2_000);
-    expect(
-      target.chunks.filter((chunk) => chunk === ": keepalive\n\n"),
-    ).toHaveLength(2);
+    // 브라우저(EventSource)는 data가 없는 이벤트를 전하지 않으므로 빈 객체를 싣습니다.
+    expect(pings()).toEqual([
+      ["ping", {}],
+      ["ping", {}],
+    ]);
+    expect(target.chunks.join("")).not.toContain(": keepalive");
 
     handle.release("client");
     vi.advanceTimersByTime(2_000);
-    expect(
-      target.chunks.filter((chunk) => chunk === ": keepalive\n\n"),
-    ).toHaveLength(2);
+    expect(pings()).toHaveLength(2);
   });
 
   it("ends every stream on shutdown", () => {
