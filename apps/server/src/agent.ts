@@ -1,5 +1,6 @@
 // SDK의 WebSocket 연결(/agent)을 받습니다(design.md 7.1).
 // 첫 메시지로 hello를 받아 welcome 또는 reject로 답하고, 그 뒤 메시지는 검증만 합니다.
+// 신원 확인이 켜져 있으면 hello의 Pod와 접속 IP가 맞는 것을 확인한 뒤에 welcome을 보냅니다(identity.ts, T25).
 // welcome 뒤에는 heartbeat를 주기마다 보내 SDK가 응답 없는 연결을 알아채게 합니다(design.md 7.4).
 // hello를 받아들인 연결은 연결 목록(agents.ts)에 넣고, response는 그 연결에 넘겨 기다리던 요청과 짝짓습니다(T09).
 // 연결, 메시지, 끊김은 AppStates(pods.ts)에 넘겨 지금 상태와 기록을 만듭니다(T11).
@@ -7,12 +8,14 @@ import type { IncomingMessage, Server } from "node:http";
 import { WebSocketServer } from "ws";
 import type { RawData, WebSocket } from "ws";
 import { parseSdkMessage } from "@glasspod/protocol";
-import type { HelloMessage } from "@glasspod/protocol";
+import type { HelloMessage, WelcomeMessage } from "@glasspod/protocol";
 import { AgentSession } from "./agents.js";
 import type { AgentRegistry } from "./agents.js";
 import type { ServerConfig } from "./config.js";
 import { decideHello, rejectMessage } from "./handshake.js";
 import type { RejectReason } from "./handshake.js";
+import { awaitIdentity } from "./identity.js";
+import type { AgentVerifier } from "./identity.js";
 import { log } from "./log.js";
 import type { LogFields } from "./log.js";
 import type { AppStates } from "./pods.js";
@@ -33,6 +36,8 @@ export function attachAgentServer(
   config: ServerConfig,
   agents: AgentRegistry,
   apps: AppStates,
+  // 없으면 hello의 Pod 이름을 그대로 믿습니다.
+  verify?: AgentVerifier,
 ): WebSocketServer {
   // path가 다른 업그레이드 요청은 ws가 400으로 거절합니다.
   const agentServer = new WebSocketServer({
@@ -41,7 +46,7 @@ export function attachAgentServer(
     maxPayload: MAX_MESSAGE_BYTES,
   });
   agentServer.on("connection", (socket, request) =>
-    handleConnection(socket, request, config, agents, apps),
+    handleConnection(socket, request, config, agents, apps, verify),
   );
   // http 서버의 오류(예: 포트 사용 중)가 여기로도 전달됩니다. 처리는 index.ts의 서버 오류 처리에서 합니다.
   agentServer.on("error", () => {});
@@ -54,12 +59,16 @@ function handleConnection(
   config: ServerConfig,
   agents: AgentRegistry,
   apps: AppStates,
+  verify: AgentVerifier | undefined,
 ): void {
   const remote = request.socket.remoteAddress;
+  // 올바른 첫 hello입니다. 신원 확인이 끝나기 전에는 이 Pod라고 주장하는 것일 뿐입니다.
   let hello: HelloMessage | undefined;
   // hello를 받아들인 뒤의 연결입니다. 연결 목록에 들어가고, 연결이 끝나면 빠집니다.
   let session: AgentSession | undefined;
   let rejected = false;
+  // 신원 확인을 기다리는 것을 그만두는 함수입니다.
+  let stopVerifying: (() => void) | undefined;
   // welcome을 보낸 뒤 heartbeat를 보내는 타이머입니다. 연결이 끝나면 멈춥니다.
   let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -99,6 +108,77 @@ function handleConnection(
     HELLO_TIMEOUT_MS,
   );
 
+  // hello를 받아들입니다. 여기부터 연결 목록과 지금 상태에 들어갑니다. verified는 신원 확인 결과의 로그 필드입니다.
+  const accept = (
+    accepted: HelloMessage,
+    welcome: WelcomeMessage,
+    verified: LogFields,
+  ): void => {
+    socket.send(JSON.stringify(welcome));
+    // SDK는 이 메시지에 답하지 않습니다. 응답이 없다고 서버가 연결을 닫지도 않습니다.
+    // 앱의 이벤트 루프가 막히면 SDK가 답할 수 없어, 앱 멈춤과 연결 끊김을 구분하지 못하게 되기 때문입니다.
+    heartbeatTimer = setInterval(() => {
+      if (socket.readyState === socket.OPEN) {
+        socket.send(HEARTBEAT_TEXT);
+      }
+    }, config.heartbeatIntervalMs);
+    log.info("hello accepted", {
+      ...fields(),
+      sdk: `${accepted.sdk.lang}@${accepted.sdk.version}`,
+      protocol: accepted.protocol,
+      ...verified,
+    });
+    session = new AgentSession({
+      hello: accepted,
+      fields: fields(),
+      send: (text) => {
+        if (socket.readyState !== socket.OPEN) {
+          return false;
+        }
+        socket.send(text);
+        return true;
+      },
+      close: (code, reason) => socket.close(code, reason),
+    });
+    const previous = agents.add(session);
+    if (previous !== undefined) {
+      log.info("agent replaced", {
+        ...fields(),
+        previous: previous.hello.instanceId,
+      });
+    }
+    const current = session;
+    record(() => apps.connect(current));
+  };
+
+  // 올바른 hello를 받은 뒤입니다. 신원 확인이 켜져 있으면 확인한 뒤에 받아들입니다.
+  const identify = (claim: HelloMessage, welcome: WelcomeMessage): void => {
+    if (verify === undefined) {
+      accept(claim, welcome, {});
+      return;
+    }
+    const startedAt = performance.now();
+    stopVerifying = awaitIdentity(
+      () => verify(claim.pod, remote),
+      (result, waited) => {
+        // 닫히는 중인 연결은 받지 않습니다. 같은 Pod의 다른 연결을 밀어내지 않게 합니다.
+        if (socket.readyState !== socket.OPEN) {
+          return;
+        }
+        if (!result.verified) {
+          reject(result.reason, result.detail);
+          return;
+        }
+        accept(claim, welcome, {
+          verified: "pod-ip",
+          waitedMs: waited
+            ? Math.round(performance.now() - startedAt)
+            : undefined,
+        });
+      },
+    );
+  };
+
   log.info("agent connected", fields());
 
   socket.on("message", (data, isBinary) => {
@@ -119,40 +199,13 @@ function handleConnection(
       }
       clearTimeout(helloTimer);
       hello = decision.hello;
-      socket.send(JSON.stringify(decision.welcome));
-      // SDK는 이 메시지에 답하지 않습니다. 응답이 없다고 서버가 연결을 닫지도 않습니다.
-      // 앱의 이벤트 루프가 막히면 SDK가 답할 수 없어, 앱 멈춤과 연결 끊김을 구분하지 못하게 되기 때문입니다.
-      heartbeatTimer = setInterval(() => {
-        if (socket.readyState === socket.OPEN) {
-          socket.send(HEARTBEAT_TEXT);
-        }
-      }, config.heartbeatIntervalMs);
-      log.info("hello accepted", {
-        ...fields(),
-        sdk: `${hello.sdk.lang}@${hello.sdk.version}`,
-        protocol: hello.protocol,
-      });
-      session = new AgentSession({
-        hello,
-        fields: fields(),
-        send: (text) => {
-          if (socket.readyState !== socket.OPEN) {
-            return false;
-          }
-          socket.send(text);
-          return true;
-        },
-        close: (code, reason) => socket.close(code, reason),
-      });
-      const previous = agents.add(session);
-      if (previous !== undefined) {
-        log.info("agent replaced", {
-          ...fields(),
-          previous: previous.hello.instanceId,
-        });
-      }
-      const accepted = session;
-      record(() => apps.connect(accepted));
+      identify(decision.hello, decision.welcome);
+      return;
+    }
+
+    // 신원 확인을 기다리는 중입니다. SDK는 welcome 전에는 아무것도 보내지 않습니다.
+    if (session === undefined) {
+      log.warn("message ignored", { ...fields(), detail: "before welcome" });
       return;
     }
 
@@ -164,9 +217,6 @@ function handleConnection(
     const result = parseSdkMessage(toText(data));
     if (!result.ok) {
       log.warn("message ignored", { ...fields(), detail: result.error });
-      return;
-    }
-    if (session === undefined) {
       return;
     }
     const message = result.message;
@@ -185,6 +235,7 @@ function handleConnection(
 
   socket.on("close", (code, reason) => {
     clearTimeout(helloTimer);
+    stopVerifying?.();
     clearInterval(heartbeatTimer);
     if (session !== undefined) {
       const closed = session;

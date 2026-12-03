@@ -75,6 +75,7 @@ Glasspod는 **컨테이너 안의 앱이 실제로 어떻게 돌고 있는지 �
 | 웹 뼈대 | 라우팅은 React Router 7(선언형 모드), 서버 API는 내장 `fetch`를 감싼 클라이언트로 부르고 실패는 서버의 오류 본문 `{ error, detail }` 모양으로 다룸, 스타일은 Tailwind CSS 4(브랜드 색·글꼴은 `@theme` 한곳). 브라우저는 같은 출처의 `/api`만 부르고, 개발 서버(Vite)가 그것을 Glasspod 서버로 넘김(`GLASSPOD_WEB_PROXY_TARGET`). 서버와 웹이 함께 쓰는 HTTP API 본문 타입은 `@glasspod/protocol`의 `http.ts`(손으로 쓴 타입). 자세한 내용은 `docs/guides/T17.md` | 확정 (2026-11-14) |
 | 저장소 구성 | npm workspaces 모노레포, ESM만 사용. 패키지 이름은 `@glasspod/protocol`, `@glasspod/sdk`, `@glasspod/server`, `@glasspod/web`, `@glasspod/demo-app`. 자세한 내용은 `docs/guides/T01.md` | 확정 (2026-11-05) |
 | 1차 범위 | 2장의 핵심 기능. 자동 규칙은 확장 기능 | 확정 (2026-11-05) |
+| SDK 신원 확인 | 서버는 `hello`의 Pod를 쿠버네티스에서 본 IP(`status.podIP`·`podIPs`)와 접속 IP가 같을 때만 받음. 새 Pod는 SDK가 Pod IP보다 먼저 붙어서 `welcome`을 최대 5초 늦춤. 클러스터 안 서버는 기본으로 켜고 밖은 끔(`GLASSPOD_AGENT_VERIFY=pod-ip`·`off`). 확인할 방법이 없으면(감시하지 않는 namespace, Pod 목록을 받지 못함) 거절. 자세한 내용은 9장과 `docs/guides/T25.md` | 확정 (2026-12-03) |
 | 서버 데이터 보관 | 저장소 어댑터를 두고 운영자가 환경변수 `GLASSPOD_STORE`로 메모리와 DB 중에 고름(기본은 `memory`, 지금 받는 값은 이것뿐). 어댑터 인터페이스는 DB도 붙일 수 있게 비동기로 만듦. 1차 범위는 인터페이스와 메모리 어댑터만: Pod별 최근 30분(서버가 받은 시각 기준), 지워진 Pod의 마지막 요약도 30분 동안 남김, 조치 기록도 저장소에 두되 30분 정리에서 빼고 서버 전체에서 최근 1,000건(T21), Pod에 대한 쿠버네티스 Event도 30분(같은 Event는 횟수만 갱신, Pod당 200개, T19), 서버가 다시 시작되면 사라짐. 메모리 상한은 Pod당 event 500건·지표 2,000건·연결 기록 500건·지표 이름 200개. 상태 판단에 쓰는 지금 상태(연결, instance, 마지막 값, `seq`)는 저장소가 아니라 서버 메모리에 따로 둠(5.2). DB 어댑터는 PostgreSQL(드라이버 `pg`)이고 M1(T26) 뒤의 확장 작업(11장). 자세한 내용은 `docs/guides/T11.md` | 확정 (2026-11-14) |
 | 상태 판단 | 서버가 1초마다 Pod마다 SDK 신호와 쿠버네티스 Pod 상태를 합쳐 9가지 가운데 하나로 판단함(7.5): 종료됨, Pod 이상, 앱 멈춤 의심, 연결 끊김, 재시작, 준비 안 됨, 시작 중, SDK 없음, 정상. 앱 멈춤 의심은 연결이 열렸는데 metrics가 `3 × max(주기, 1초)` 동안 없을 때. 재시작은 30분 동안 남기고, 원인 후보로 쿠버네티스 종료 이유와 직전 instance의 event 5개(error 먼저)를 찾음. 판단이 바뀌면 로그 한 줄. 쿠버네티스에서 지워진 Pod의 SDK 연결이 남아 있으면 서버가 닫음. 지표로 하는 판단(6장 2단계)은 들어 있지 않음. 자세한 내용은 `docs/guides/T13.md` | 확정 (2026-11-14) |
 | 지표 비교 | 서버가 1초마다 같은 namespace·Deployment의 Pod끼리 지표를 비교해 눈에 띄게 높은 Pod를 찾음(7.6). 판단(7.5)과 따로 목록 항목의 `outliers`로 내보내고, 화면은 주의로 '지금 볼 것'에 넣고 지표 칸을 칠함. 비교하는 값은 이벤트 루프 p99, 힙 사용, 요청 p99, 5xx/분, 예외/분, 앱이 등록한 gauge(`app.*`). 다른 Pod 값의 중앙값의 2배 이상이고 최소 차이 이상인 상태가 15초(지표 3주기) 이어지면 켜고 15초 이어서 아니면 끔. 3주기보다 오래된 값은 비교와 목록 지표에서 뺌. 자세한 내용은 `docs/guides/T34.md` | 확정 (2026-11-25) |
@@ -134,6 +135,7 @@ SDK가 앱을 망치면 안 됩니다. 다음을 지킵니다.
 - 두 곳에서 데이터를 받습니다.
   - SDK: 앱 내부 상태
   - Kubernetes API watch: Pod 상태(Running, 재시작 횟수, OOMKilled 같은 종료 이유), Deployment의 replica 수, 클러스터 이벤트
+- SDK 연결은 `hello`의 Pod와 접속 IP가 맞는지 확인한 뒤에 받습니다(9장).
 - Pod(namespace + 이름)를 키로 둘을 합쳐 Pod 하나의 그림을 만듭니다. 예: "Pod A: Running, 재시작 3회, 큐 길이 1,200, 마지막 예외는 DB timeout"
 - 클러스터 안에 Deployment로 띄우고, 자기 ServiceAccount로 API를 호출합니다. 권한은 RBAC로 필요한 만큼만 줍니다(5.4).
 - 볼 namespace는 환경변수로 정하고 namespace마다 watch합니다. 그래서 관찰 권한도 namespace에 한정된 Role로 줄 수 있습니다. 클러스터 밖에서 개발할 때는 kubeconfig context를 이름으로 정해야 watch하고, kubeconfig의 current-context는 따라가지 않습니다. context를 바꿨을 때 다른 클러스터를 보거나 거기에 조치하지 않게 하기 위해서입니다(2026-11-14, `docs/guides/T12.md`).
@@ -302,7 +304,10 @@ SDK (앱 안)                         서버
   - `invalid-hello`: 첫 메시지가 올바른 `hello`가 아님
   - `unsupported-protocol`: `protocol`이 서버가 아는 버전이 아님
   - `hello-timeout`: 연결한 뒤 10초 동안 `hello`가 없음
-  - `unknown-pod`: 쿠버네티스에 없는 Pod (9장 신원 확인, T25)
+  - `unknown-pod`: 쿠버네티스에 없는 Pod (9장 신원 확인, 2026-12-03)
+  - `pod-ip-mismatch`: 접속 IP가 그 Pod의 IP가 아님(Pod에 IP가 없거나 이미 끝난 Pod 포함)
+  - `cannot-verify`: 서버가 확인할 방법이 없음(감시하지 않는 namespace, 그 namespace의 Pod 목록을 받지 못함)
+- 신원 확인이 켜진 서버는 맞는 것을 확인할 때까지 `welcome`이나 `reject`를 최대 5초 늦춥니다. SDK가 `welcome`을 기다리는 시간(10초, 7.4)보다 짧습니다. 그동안 온 다른 메시지는 버립니다.
 
 #### heartbeat (서버 → SDK, 정해진 주기마다)
 
@@ -427,7 +432,7 @@ SDK (앱 안)                         서버
 | `ok` 정상 | SDK 연결이 정상이고 Pod가 Running·Ready(또는 쿠버네티스에 없는 Pod) | 없음 |
 
 - 재시작 정보(시각, 쿠버네티스 종료 이유와 종료 코드, 직전 instance)는 판단이 `restarted`가 아니어도 30분 동안 붙습니다. 원인 후보는 직전 instance의 event를 error → warn → info, 같은 수준은 늦게 일어난 것부터 5개 고릅니다.
-- 쿠버네티스에 없는 Pod(watch를 끈 노트북 개발 등)는 SDK 신호만으로 판단합니다.
+- 쿠버네티스에 없는 Pod(watch를 끈 노트북 개발 등)는 SDK 신호만으로 판단합니다. 신원 확인이 켜진 서버(클러스터 안의 기본값)는 그런 SDK를 받지 않습니다(9장).
 - 지표로 하는 판단(6장 2단계의 '다른 Pod보다 값이 높음', 예외 폭주, 메모리 증가)은 이 표에 들어 있지 않습니다(2026-11-14 사용자 결정). 같은 Deployment의 다른 Pod와 지표를 비교하는 것은 판단과 따로 7.6에서 합니다(2026-11-25).
 
 snapshot 요청이 응답 없음(504)으로 끝난 것은 판단에 쓰지 않고 상세 화면에만 보여 줍니다. snapshot은 개발자가 상세 화면을 열 때만 요청하므로 주기적인 신호가 아닙니다(2026-11-14).
@@ -507,7 +512,12 @@ glasspod.stop();                                        // 연결을 닫음. 이
 ## 9. 보안
 
 - **가짜 데이터 막기**: 자동 규칙은 SDK가 보낸 값을 근거로 쿠버네티스를 움직이므로, Pod인 척 접속해 가짜 값을 넣을 수 있으면 안 됩니다.
-  - v1: `hello`의 Pod 이름으로 쿠버네티스에서 Pod IP를 조회해 실제 접속 IP와 대조합니다. 로컬 클러스터에서 클러스터 안 서버가 보는 접속 주소는 `::ffff:10.1.0.25`처럼 `::ffff:` 접두어가 붙은 그 Pod의 IP입니다(2026-11-14, T16). 노트북에서 띄운 서버에 붙으면 `127.0.0.1`이라 대조할 수 없습니다(T15).
+  - v1(2026-12-03, `docs/guides/T25.md`): `hello`의 Pod를 서버가 watch로 받아 둔 Pod의 IP(`status.podIP`와 `podIPs`)와 실제 접속 IP를 대조해, 같을 때만 `welcome`을 보냅니다. 거절한 연결은 연결 목록과 지금 상태에 닿지 않아 진짜 Pod의 연결을 밀어내거나 '재시작'으로 보이게 하지 못합니다.
+    - 로컬 클러스터에서 클러스터 안 서버가 보는 접속 주소는 `::ffff:10.1.0.25`처럼 `::ffff:` 접두어가 붙은 그 Pod의 IP입니다(2026-11-14, T16). 주소는 글자가 아니라 값으로 비교합니다.
+    - 새 Pod의 SDK는 쿠버네티스에 Pod IP가 올라오기 전에 먼저 붙습니다(로컬 클러스터의 새 Pod 9개 중 8개, 0.2~0.7초 앞섬). 그래서 맞지 않으면 최대 5초까지 다시 본 뒤 거절합니다. SDK는 거절되어도 계속 다시 시도합니다(7.4).
+    - 확인할 방법이 없으면 거절합니다: 감시하지 않는 namespace, 서버가 그 namespace의 Pod 목록을 받지 못함. watch가 도중에 실패하면 받아 둔 Pod는 그대로 대조합니다.
+    - 클러스터 안 서버는 기본으로 켜고, 밖에서 띄운 서버는 끕니다. 노트북 서버에는 클러스터 Pod의 접속 주소가 `127.0.0.1`로 보이기 때문입니다(T15). 환경변수 `GLASSPOD_AGENT_VERIFY`(`pod-ip`·`off`)로 바꿉니다. 꺼진 서버는 `hello`의 Pod 이름을 그대로 믿습니다.
+    - 막지 못하는 것: 같은 Pod의 다른 컨테이너(IP가 같음), 같은 노드의 `hostNetwork` Pod끼리. 서비스 메시나 NAT처럼 접속 주소가 바뀌는 클러스터에서는 대조할 수 없어 꺼야 합니다.
   - 이후: SDK가 ServiceAccount 토큰을 보내고 서버가 TokenReview API로 검증합니다.
 - **SDK로 가는 요청은 읽기 전용**: 서버를 통해 앱 상태를 바꾸는 통로를 만들지 않습니다.
 - **서버 권한 최소화**: RBAC로 5.4의 권한만 줍니다. 개발 중에는 조치 대상 namespace를 제한합니다. 서버는 `GLASSPOD_ACTION_NAMESPACES`에 적은 namespace에서만 조치하고, 값이 없으면 조치를 모두 거부합니다(2026-11-21). 노트북에서 띄운 서버는 kubeconfig의 권한을 그대로 쓰므로 RBAC가 아니라 이 값이 막습니다.

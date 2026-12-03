@@ -7,9 +7,14 @@ import type {
   WelcomeMessage,
 } from "@glasspod/protocol";
 
-// reject의 reason 값입니다. unknown-pod(쿠버네티스에 없는 Pod)는 T25에서 더합니다.
+// reject의 reason 값입니다(design.md 7.3). 뒤의 셋은 SDK 신원 확인(identity.ts, T25)이 씁니다.
 export type RejectReason =
-  "invalid-hello" | "unsupported-protocol" | "hello-timeout";
+  | "invalid-hello"
+  | "unsupported-protocol"
+  | "hello-timeout"
+  | "unknown-pod"
+  | "pod-ip-mismatch"
+  | "cannot-verify";
 
 // welcome에 넣는 값입니다. 서버 설정(config.ts)에서 옵니다.
 export interface WelcomeSettings {

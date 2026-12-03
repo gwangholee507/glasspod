@@ -48,3 +48,21 @@ describe("loadConfig rules file", () => {
     ).toBe("/etc/glasspod/rules/rules.yaml");
   });
 });
+
+describe("loadConfig agent verify", () => {
+  it("leaves the choice open without GLASSPOD_AGENT_VERIFY and reads the mode", () => {
+    expect(loadConfig({}).agentVerify).toBeUndefined();
+    expect(loadConfig({ GLASSPOD_AGENT_VERIFY: "off" }).agentVerify).toBe(
+      "off",
+    );
+    expect(loadConfig({ GLASSPOD_AGENT_VERIFY: "pod-ip" }).agentVerify).toBe(
+      "pod-ip",
+    );
+  });
+
+  it("refuses another value", () => {
+    expect(() => loadConfig({ GLASSPOD_AGENT_VERIFY: "on" })).toThrow(
+      /GLASSPOD_AGENT_VERIFY must be one of: pod-ip, off/,
+    );
+  });
+});

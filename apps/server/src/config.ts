@@ -1,4 +1,6 @@
 // 서버 설정입니다. 환경에 따라 달라지는 값은 환경변수로 받고, 없으면 design.md의 값을 씁니다.
+import { AGENT_VERIFY_MODES } from "./identity.js";
+import type { AgentVerifyMode } from "./identity.js";
 import { STORE_KINDS } from "./store/store.js";
 import type { StoreKind } from "./store/store.js";
 
@@ -16,6 +18,8 @@ export interface ServerConfig {
   actionNamespaces: string[];
   // 클러스터 밖에서 쓸 kubeconfig context입니다. 없으면 클러스터 안에서만 watch합니다.
   kubeContext: string | undefined;
+  // SDK 신원 확인 방식입니다. 없으면 쿠버네티스 접속 방식으로 정합니다(identity.ts의 chooseAgentVerify, T25).
+  agentVerify: AgentVerifyMode | undefined;
   // 기록을 둘 저장소입니다(docs/guides/T11.md). 지금은 memory뿐입니다.
   store: StoreKind;
   // 자동 규칙 파일(YAML)의 경로입니다. 없으면 규칙이 꺼져 있습니다(docs/guides/T28.md 결정 1).
@@ -90,16 +94,15 @@ function readOptionalText(env: Env, name: string): string | undefined {
   return value === undefined || value === "" ? undefined : value;
 }
 
-// 정해진 값 가운데 하나를 읽습니다. 없으면 기본값, 목록에 없는 값이면 시작하지 않습니다.
-function readChoice<T extends string>(
+// 정해진 값 가운데 하나를 읽습니다. 없으면 undefined, 목록에 없는 값이면 시작하지 않습니다.
+function readOptionalChoice<T extends string>(
   env: Env,
   name: string,
   choices: readonly T[],
-  fallback: T,
-): T {
+): T | undefined {
   const value = readOptionalText(env, name);
   if (value === undefined) {
-    return fallback;
+    return undefined;
   }
   const choice = choices.find((candidate) => candidate === value);
   if (choice === undefined) {
@@ -160,7 +163,12 @@ export function loadConfig(env: Env): ServerConfig {
     namespaces,
     actionNamespaces: readActionNamespaces(env, namespaces),
     kubeContext: readOptionalText(env, "GLASSPOD_KUBE_CONTEXT"),
-    store: readChoice(env, "GLASSPOD_STORE", STORE_KINDS, "memory"),
+    agentVerify: readOptionalChoice(
+      env,
+      "GLASSPOD_AGENT_VERIFY",
+      AGENT_VERIFY_MODES,
+    ),
+    store: readOptionalChoice(env, "GLASSPOD_STORE", STORE_KINDS) ?? "memory",
     rulesFile: readOptionalText(env, "GLASSPOD_RULES_FILE"),
     webDir: readOptionalText(env, "GLASSPOD_WEB_DIR"),
   };

@@ -56,6 +56,8 @@ interface Handlers<T extends KubernetesObject> {
   // 처음 list가 끝나기 전이면 synced가 false입니다.
   upsert(object: T, synced: boolean): void;
   remove(object: T): void;
+  // list와 watch가 열리면 true, 실패하면 false로 부릅니다.
+  watching?(ok: boolean): void;
 }
 
 export function retryDelayMs(failures: number): number {
@@ -78,7 +80,7 @@ class WatchedResource<T extends KubernetesObject> {
     private readonly namespace: string,
     path: string,
     list: () => Promise<KubernetesListObject<T>>,
-    handlers: Handlers<T>,
+    private readonly handlers: Handlers<T>,
   ) {
     this.informer = makeInformer(connection.config, path, list);
     // 콜백에서 예외가 나면 informer 안에서 처리되지 않은 예외가 되므로 모두 잡습니다.
@@ -123,6 +125,7 @@ class WatchedResource<T extends KubernetesObject> {
     if (this.stopped || this.failedDuringStart) {
       return;
     }
+    this.handlers.watching?.(true);
     if (!this.synced) {
       this.synced = true;
       log.info("kube watch synced", {
@@ -146,6 +149,7 @@ class WatchedResource<T extends KubernetesObject> {
     if (this.stopped) {
       return;
     }
+    this.handlers.watching?.(false);
     this.failedDuringStart = true;
     if (this.retryTimer !== undefined) {
       return;
@@ -363,6 +367,8 @@ export class ClusterWatcher {
               onPodDeleted(summarizePod(object));
             }
           },
+          // SDK 신원 확인이 거절 이유를 고를 때 씁니다(docs/guides/T25.md 결정 9).
+          watching: (ok) => state.setWatchingPods(namespace, ok),
         },
       );
       // Pod에 대한 이벤트는 저장소에 넘깁니다(T19 결정 8). 처음 list는 30분 안의 것만 넘기고,

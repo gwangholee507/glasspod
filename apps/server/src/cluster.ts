@@ -28,6 +28,8 @@ export interface PodSummary {
   waiting: string | undefined;
   lastTermination: PodTermination | undefined;
   ip: string | undefined;
+  // 이중 스택처럼 주소가 여럿이면 ip(status.podIP) 말고 다른 주소입니다. SDK 신원 확인이 씁니다(T25).
+  otherIps?: string[];
   replicaSet: string | undefined;
   createdAt: string | undefined;
   // 트래픽에서 뺀 Pod만 있습니다(표시 라벨과 주석, docs/guides/T23.md 결정 12).
@@ -130,6 +132,10 @@ function identity(metadata: V1ObjectMeta | undefined): {
 
 export function summarizePod(pod: V1Pod): PodSummary {
   const isolation = readIsolation(pod.metadata);
+  const ip = pod.status?.podIP || undefined;
+  const otherIps = (pod.status?.podIPs ?? []).flatMap((entry) =>
+    entry.ip !== undefined && entry.ip !== ip ? [entry.ip] : [],
+  );
   const statuses = pod.status?.containerStatuses ?? [];
 
   // 지금 끝나 있는 컨테이너(state)와 직전에 끝난 컨테이너(lastState) 가운데 가장 최근 것입니다.
@@ -170,7 +176,8 @@ export function summarizePod(pod: V1Pod): PodSummary {
     waiting: statuses.find((status) => status.state?.waiting?.reason)?.state
       ?.waiting?.reason,
     lastTermination,
-    ip: pod.status?.podIP || undefined,
+    ip,
+    ...(otherIps.length === 0 ? {} : { otherIps }),
     replicaSet: controllerName(pod.metadata, "ReplicaSet"),
     createdAt: isoTime(pod.metadata?.creationTimestamp),
     ...(isolation === undefined ? {} : { isolation }),
@@ -282,6 +289,22 @@ export class ClusterState {
     REPLICA_SET_FIELDS,
   );
   readonly hpas = new SummaryMap<HpaSummary, HpaField>(HPA_FIELDS);
+  // 지금 Pod watch가 정상인 namespace입니다.
+  private readonly watchingPods = new Set<string>();
+
+  // 처음 list가 끝나면 true, 실패해 다시 시작하는 동안은 false입니다. 받아 둔 Pod는 남습니다.
+  setWatchingPods(namespace: string, watching: boolean): void {
+    if (watching) {
+      this.watchingPods.add(namespace);
+    } else {
+      this.watchingPods.delete(namespace);
+    }
+  }
+
+  // 이 namespace에 없는 Pod를 '쿠버네티스에 없다'고 말할 수 있는지입니다(docs/guides/T25.md 결정 9).
+  isWatchingPods(namespace: string): boolean {
+    return this.watchingPods.has(namespace);
+  }
 
   // Pod → ReplicaSet → Deployment. ReplicaSet을 아직 받지 못했거나 Deployment가 만든 것이 아니면 undefined입니다.
   deploymentOf(pod: PodSummary): string | undefined {

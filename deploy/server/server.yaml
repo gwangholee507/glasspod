@@ -47,6 +47,8 @@ spec:
             # HTTP(/health, /api)와 SDK WebSocket(/agent)을 함께 받습니다. GLASSPOD_PORT의 기본값(8080)과 같습니다.
             - name: http
               containerPort: 8080
+          # SDK 신원 확인(접속 IP와 Pod IP 대조)은 클러스터 안에서 기본으로 켜집니다(docs/guides/T25.md).
+          # 서비스 메시처럼 접속 주소가 바뀌어 대조할 수 없는 클러스터에서만 env에 GLASSPOD_AGENT_VERIFY="off"를 더해 끕니다.
           env:
             # watch할 namespace입니다. 여기에 더한 namespace마다 rbac-<namespace>.yaml의 Role도 있어야 합니다.
             - name: GLASSPOD_NAMESPACES

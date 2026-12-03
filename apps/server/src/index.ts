@@ -15,6 +15,8 @@ import { OutlierMonitor } from "./outliers.js";
 import { ClusterState } from "./cluster.js";
 import { loadConfig } from "./config.js";
 import type { ServerConfig } from "./config.js";
+import { checkPodIdentity, chooseAgentVerify } from "./identity.js";
+import type { AgentVerifyMode } from "./identity.js";
 import { chooseKubeSource, loadKubeConfig } from "./kube.js";
 import { createKubeActions } from "./kube-actions.js";
 import type { KubeConnection, KubeSource } from "./kube.js";
@@ -42,12 +44,15 @@ let config: ServerConfig;
 // 쿠버네티스에 붙을 설정입니다. 정하지 않았으면 watch 없이 SDK 연결만 받습니다.
 let kubeSource: KubeSource;
 let kube: KubeConnection | undefined;
+// SDK 신원 확인 방식입니다. 클러스터 안에서는 기본으로 접속 IP를 Pod IP와 대조합니다(docs/guides/T25.md).
+let agentVerify: AgentVerifyMode;
 // 웹 화면 빌드 결과입니다. GLASSPOD_WEB_DIR가 없으면 화면 없이 API만 받습니다(docs/guides/T20.md 결정 1).
 let web: WebFiles | undefined;
 try {
   config = loadConfig(process.env);
   web = config.webDir === undefined ? undefined : loadWebFiles(config.webDir);
   kubeSource = chooseKubeSource(config.kubeContext, process.env);
+  agentVerify = chooseAgentVerify(config.agentVerify, kubeSource.kind);
   if (kubeSource.kind !== "disabled") {
     kube = loadKubeConfig(kubeSource);
   }
@@ -171,7 +176,15 @@ const server = createServer(
     ...(web === undefined ? {} : { web }),
   }),
 );
-const agentServer = attachAgentServer(server, config, agents, apps);
+const agentServer = attachAgentServer(
+  server,
+  config,
+  agents,
+  apps,
+  agentVerify === "pod-ip"
+    ? (pod, remote) => checkPodIdentity(pod, remote, cluster, config.namespaces)
+    : undefined,
+);
 const pruneTimer = setInterval(() => void apps.prune(), PRUNE_INTERVAL_MS);
 const statsTimer = setInterval(() => void apps.logStats(), STATS_INTERVAL_MS);
 const statusTimer = setInterval(() => {
@@ -203,6 +216,8 @@ server.listen(config.port, () => {
     store: store.kind,
     // 비면 조치가 꺼져 있습니다(docs/guides/T21.md 결정 2).
     actionNamespaces: config.actionNamespaces.join(",") || "none",
+    // SDK 신원 확인입니다. off면 hello의 Pod 이름을 그대로 믿습니다(docs/guides/T25.md 결정 2).
+    agentVerify,
     rulesFile: config.rulesFile ?? "none",
     // 웹 화면을 제공하는 폴더입니다. none이면 API만 받습니다(docs/guides/T20.md 결정 10).
     webDir: web?.dir ?? "none",

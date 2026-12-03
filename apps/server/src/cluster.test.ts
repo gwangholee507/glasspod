@@ -172,6 +172,17 @@ describe("summarizePod", () => {
     expect(summary.lastTermination?.exitCode).toBe(3);
   });
 
+  it("status.podIPs의 다른 주소를 otherIps에 둠", () => {
+    expect(
+      summarizePod(pod({ status: { podIPs: [{ ip: "10.1.0.12" }] } })),
+    ).not.toHaveProperty("otherIps");
+    expect(
+      summarizePod(
+        pod({ status: { podIPs: [{ ip: "10.1.0.12" }, { ip: "fd00::12" }] } }),
+      ),
+    ).toMatchObject({ ip: "10.1.0.12", otherIps: ["fd00::12"] });
+  });
+
   it("deletionTimestamp가 있으면 종료 중, status가 비어도 기본값", () => {
     const summary = summarizePod({
       metadata: {
