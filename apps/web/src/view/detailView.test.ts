@@ -14,8 +14,10 @@ import {
   nearestValueIndex,
   podFacts,
   refreshDelayMs,
+  restartChartMetric,
   restartMarks,
   shortInstance,
+  shownRestartCauses,
   whatHappened,
 } from "./detailView.js";
 
@@ -261,6 +263,80 @@ describe("whatHappened", () => {
     });
   });
 
+  it("does not call info a cause of OOMKilled and points to the RSS graph", () => {
+    const warn = event({ seq: 2, level: "warn", name: "app.memory.high" });
+    const ready = event({
+      seq: 1,
+      ts: 10_000,
+      level: "info",
+      name: "state",
+      message: "app.mode: ready",
+    });
+    const body = detail({
+      events: [ready, warn],
+      restartCauses: [warn, ready],
+      values: [
+        {
+          name: "runtime.memory.limit_bytes",
+          kind: "gauge",
+          value: 256 * 1024 * 1024,
+          ts: 47_000,
+          receivedAt: 47_000,
+        },
+      ],
+    });
+    const { rows } = whatHappened(body, item());
+    const byTitle = new Map(rows.map((row) => [row.title, row]));
+    expect(byTitle.get("app.memory.high")?.cause).toBe(1);
+    expect(byTitle.get("app.mode: ready")).toBeDefined();
+    expect(byTitle.get("app.mode: ready")).not.toHaveProperty("cause");
+    expect(byTitle.get("OOMKilled (exit 137) → 컨테이너 재시작")).toMatchObject(
+      {
+        detail: "새 instance 7b1d…c44로 다시 붙음",
+        note: "OOMKilled는 SIGKILL이라 앱은 죽는 순간의 event를 보내지 못합니다. 지표의 runtime.memory.rss_bytes(RSS) 그래프를 컨테이너 메모리 한도 256 MB와 견줘 보세요.",
+      },
+    );
+    expect(
+      shownRestartCauses(
+        detail({ events: [ready], restartCauses: [ready] }),
+        item(),
+      ),
+    ).toEqual([]);
+  });
+
+  it("writes the OOM note without a limit, and none for a pod without SDK", () => {
+    const note = (fields: Partial<PodItem>) =>
+      whatHappened(detail(), item(fields)).rows.find(
+        (row) => row.kind === "restart",
+      )?.note;
+    expect(note({})).toContain("컨테이너 메모리 한도와 견줘 보세요.");
+    const noSdk = item();
+    delete noSdk.sdk;
+    expect(whatHappened(detail(), noSdk).rows[0]).not.toHaveProperty("note");
+  });
+
+  it("keeps info causes and adds no note for other restarts", () => {
+    const ready = event({ level: "info", name: "state" });
+    // 종료 코드가 137이어도 이유가 OOMKilled가 아니면 그대로입니다.
+    const other = item({
+      restart: {
+        at: 40_000,
+        reason: "Error",
+        exitCode: 137,
+        previousInstanceId: OLD,
+      },
+    });
+    const { rows } = whatHappened(
+      detail({ events: [ready], restartCauses: [ready] }),
+      other,
+    );
+    expect(rows.find((row) => row.kind === "event")?.cause).toBe(1);
+    expect(rows.find((row) => row.kind === "restart")).not.toHaveProperty(
+      "note",
+    );
+    expect(restartChartMetric(other)).toBeUndefined();
+  });
+
   it("skips the restart row without a kubernetes reason and caps rows", () => {
     const body = detail({
       events: Array.from({ length: 5 }, (_, index) =>
@@ -436,6 +512,24 @@ describe("chooseFourthChart", () => {
     expect(
       chooseFourthChart([value("runtime.heap.used_bytes")], undefined),
     ).toBe(undefined);
+  });
+
+  it("puts the restart's metric before outliers but after the chosen one", () => {
+    const values = [
+      value("app.queue.length"),
+      value("runtime.memory.rss_bytes"),
+    ];
+    const lead = restartChartMetric(item());
+    expect(
+      chooseFourthChart(values, undefined, ["app.queue.length"], lead),
+    ).toMatchObject({ name: "runtime.memory.rss_bytes", unit: "megabytes" });
+    expect(chooseFourthChart(values, "app.queue.length", [], lead)?.name).toBe(
+      "app.queue.length",
+    );
+    // 고른 지표가 이 Pod에 없으면 RSS입니다.
+    expect(chooseFourthChart(values, "app.missing", [], lead)?.name).toBe(
+      "runtime.memory.rss_bytes",
+    );
   });
 });
 

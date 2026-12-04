@@ -17,6 +17,7 @@ import {
   FIXED_CHARTS,
   chooseFourthChart,
   refreshDelayMs,
+  restartChartMetric,
 } from "../view/detailView.js";
 import type { ChartSpec } from "../view/detailView.js";
 import type { ApiFailure } from "./client.js";
@@ -60,11 +61,13 @@ function chartsFor(
   detail: PodDetailBody | undefined,
   selected: string | undefined,
 ): ChartSpec[] {
-  // 다른 Pod보다 높은 값을 네 번째 그래프의 기본값으로 먼저 고릅니다(docs/guides/T34.md 결정 16).
+  // OOMKilled로 재시작한 Pod는 RSS(docs/guides/T36.md), 그 밖에는 다른 Pod보다 높은 값(docs/guides/T34.md 결정 16)을
+  // 네 번째 그래프의 기본값으로 먼저 고릅니다.
   const fourth = chooseFourthChart(
     detail?.values ?? [],
     selected,
     detail?.item.outliers?.map((outlier) => outlier.metric),
+    restartChartMetric(detail?.item),
   );
   return fourth === undefined ? [...FIXED_CHARTS] : [...FIXED_CHARTS, fourth];
 }

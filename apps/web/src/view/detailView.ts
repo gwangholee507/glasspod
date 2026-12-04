@@ -19,6 +19,7 @@ import {
 import {
   changeSentence,
   firstOkChanges,
+  formatMegabytes,
   formatMs,
   statusTone,
 } from "./podText.js";
@@ -68,6 +69,8 @@ export interface TimelineRow {
   detail?: string;
   // 재시작 원인 후보 번호(1부터)입니다.
   cause?: number;
+  // 아랫줄 밑의 안내입니다. OOMKilled 재시작 줄에만 있습니다(docs/guides/T36.md 결정 6).
+  note?: string;
   // 판단 변화 줄의 이전·새 판단입니다.
   status?: { previous?: PodStatus; next: PodStatus };
   // 성공한 '트래픽에서 빼기' 줄입니다. '격리됨' 배지를 붙입니다(docs/guides/T23.md 결정 21).
@@ -85,10 +88,59 @@ function eventKey(event: Pick<PodEvent, "instanceId" | "seq">): string {
   return `${event.instanceId}/${event.seq}`;
 }
 
+// ── OOMKilled(docs/guides/T36.md) ──
+
+export const RSS_METRIC = "runtime.memory.rss_bytes";
+export const MEMORY_LIMIT_METRIC = "runtime.memory.limit_bytes";
+
+// 쿠버네티스가 알린 종료 이유로 봅니다. 종료 코드 137은 liveness 실패 등에도 나옵니다(결정 5).
+export function isOomKilled(item: PodItem): boolean {
+  return item.restart?.reason === "OOMKilled";
+}
+
+// 화면에 표시하는 원인 후보입니다. OOMKilled는 SIGKILL이라 info(시작 때의 상태 등)를 후보로 보이지 않습니다(결정 1).
+// 서버가 error → warn → info로 고른 뒤라 info를 빼도 error·warn은 그대로입니다.
+export function shownRestartCauses(
+  detail: PodDetailBody,
+  item: PodItem,
+): PodEvent[] {
+  return isOomKilled(item)
+    ? detail.restartCauses.filter((event) => event.level !== "info")
+    : detail.restartCauses;
+}
+
+// OOMKilled 재시작 줄의 안내입니다. SDK가 없는 Pod에는 가리킬 event도 그래프도 없습니다(결정 6~8).
+// 한도는 지금 instance의 값이며 같은 Pod의 같은 컨테이너라 죽기 전과 같습니다.
+export function oomNote(
+  detail: PodDetailBody,
+  item: PodItem,
+): string | undefined {
+  if (!isOomKilled(item)) {
+    return undefined;
+  }
+  if (item.sdk === undefined && detail.values.length === 0) {
+    return undefined;
+  }
+  const limit = detail.values.find(
+    (value) => value.name === MEMORY_LIMIT_METRIC,
+  )?.value;
+  const against =
+    limit === undefined
+      ? "컨테이너 메모리 한도와"
+      : `컨테이너 메모리 한도 ${formatMegabytes(limit)}와`;
+  return `OOMKilled는 SIGKILL이라 앱은 죽는 순간의 event를 보내지 못합니다. 지표의 ${RSS_METRIC}(RSS) 그래프를 ${against} 견줘 보세요.`;
+}
+
 // 원인 후보의 순서(1부터)입니다. 서버가 고른 순서(error 먼저, 늦은 것 먼저)를 그대로 씁니다.
-export function causeRanks(detail: PodDetailBody): Map<string, number> {
+export function causeRanks(
+  detail: PodDetailBody,
+  item: PodItem,
+): Map<string, number> {
   return new Map(
-    detail.restartCauses.map((event, index) => [eventKey(event), index + 1]),
+    shownRestartCauses(detail, item).map((event, index) => [
+      eventKey(event),
+      index + 1,
+    ]),
   );
 }
 
@@ -195,6 +247,7 @@ export function whatHappened(
   if (restart?.reason !== undefined) {
     const exit =
       restart.exitCode === undefined ? "" : ` (exit ${restart.exitCode})`;
+    const note = oomNote(detail, item);
     rows.push({
       key: `restart/${restart.at}`,
       at: restart.at,
@@ -202,6 +255,7 @@ export function whatHappened(
       tone: "critical",
       label: "쿠버네티스",
       title: `${restart.reason}${exit} → 컨테이너 재시작`,
+      ...(note === undefined ? {} : { note }),
       ...(restart.previousInstanceId !== undefined && item.sdk !== undefined
         ? {
             detail: `새 instance ${shortInstance(item.sdk.instanceId)}로 다시 붙음`,
@@ -270,7 +324,7 @@ export function whatHappened(
       ...row,
     });
   }
-  const ranks = causeRanks(detail);
+  const ranks = causeRanks(detail, item);
   for (const event of detail.events) {
     rows.push(
       eventRow(event, item.sdk?.instanceId, ranks.get(eventKey(event))),
@@ -336,12 +390,21 @@ export function fourthChartOptions(
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
-// 네 번째 그래프 지표입니다. 고른 것이 없거나 이 Pod에 없으면 기본값: 다른 Pod보다 높은 값(docs/guides/T34.md
-// 결정 16. app.* 먼저, 그 밖은 preferred 순서, docs/guides/T26.md) → 첫 app.* gauge → 5xx counter → 첫 번째.
+// 지금 재시작 때문에 다른 값보다 먼저 볼 네 번째 그래프 지표입니다. OOMKilled면 RSS입니다(docs/guides/T36.md 결정 2).
+export function restartChartMetric(
+  item: PodItem | undefined,
+): string | undefined {
+  return item !== undefined && isOomKilled(item) ? RSS_METRIC : undefined;
+}
+
+// 네 번째 그래프 지표입니다. 고른 것이 없거나 이 Pod에 없으면 기본값: 재시작 때문에 먼저 볼 값(lead, T36)
+// → 다른 Pod보다 높은 값(docs/guides/T34.md 결정 16. app.* 먼저, 그 밖은 preferred 순서, docs/guides/T26.md)
+// → 첫 app.* gauge → 5xx counter → 첫 번째.
 export function chooseFourthChart(
   values: readonly PodMetricValue[],
   selected: string | undefined,
   preferred: readonly string[] = [],
+  lead?: string,
 ): ChartSpec | undefined {
   const options = fourthChartOptions(values);
   // 앱이 등록한 값(큐 길이 등)이 그 앱의 신호라 5xx보다 먼저 그립니다. 5xx는 목록 한 줄에도 보입니다.
@@ -352,6 +415,7 @@ export function chooseFourthChart(
   ];
   const pick =
     options.find((value) => value.name === selected) ??
+    options.find((value) => value.name === lead) ??
     ordered
       .map((name) => options.find((value) => value.name === name))
       .find((value) => value !== undefined) ??
