@@ -204,6 +204,9 @@ function deploymentLogFields(deployment: DeploymentSummary): LogFields {
     desired: deployment.desired,
     ready: deployment.ready,
     available: deployment.available,
+    paused: deployment.paused,
+    recreate: deployment.recreate,
+    rolling: deployment.rolling,
   };
 }
 

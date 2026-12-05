@@ -215,7 +215,36 @@ describe("summarizeDeployment, summarizeReplicaSet", () => {
       desired: 1,
       ready: 0,
       available: 0,
+      // 컨트롤러가 아직 Pod를 만들지 않았습니다.
+      rolling: true,
     });
+  });
+
+  it("일시 중지, Recreate, 롤아웃 중", () => {
+    const summarize = (spec: object, status: object, generation = 2) =>
+      summarizeDeployment({
+        metadata: { namespace: "shop", name: "orders", uid: "d", generation },
+        spec: { replicas: 2, selector: {}, template: {}, ...spec },
+        status: {
+          observedGeneration: 2,
+          replicas: 2,
+          updatedReplicas: 2,
+          ...status,
+        },
+      } as unknown as V1Deployment);
+    const done = summarize({}, {});
+    expect(done).not.toHaveProperty("paused");
+    expect(done).not.toHaveProperty("recreate");
+    expect(done).not.toHaveProperty("rolling");
+    expect(
+      summarize({ paused: true, strategy: { type: "Recreate" } }, {}),
+    ).toMatchObject({ paused: true, recreate: true });
+    // 컨트롤러가 늦음, 새 Pod가 덜 만들어짐, 옛 Pod가 남음
+    expect(summarize({}, {}, 3).rolling).toBe(true);
+    expect(summarize({}, { updatedReplicas: 1, replicas: 1 }).rolling).toBe(
+      true,
+    );
+    expect(summarize({}, { replicas: 3 }).rolling).toBe(true);
   });
 
   it("ReplicaSet의 Deployment와 revision", () => {
@@ -227,6 +256,23 @@ describe("summarizeDeployment, summarizeReplicaSet", () => {
       revision: "3",
       desired: 2,
     });
+  });
+});
+
+describe("ClusterState.revisionsOf", () => {
+  it("Deployment의 ReplicaSet revision을 큰 것부터", () => {
+    const state = new ClusterState();
+    const base = summarizeReplicaSet(replicaSet("orders-a", "orders"));
+    for (const [name, deployment, revision] of [
+      ["orders-a", "orders", "2"],
+      ["orders-b", "orders", "10"],
+      ["orders-c", "orders", undefined],
+      ["other-a", "other", "30"],
+    ] as const) {
+      state.replicaSets.set({ ...base, name, deployment, revision });
+    }
+    expect(state.revisionsOf("shop", "orders")).toEqual([10, 2]);
+    expect(state.revisionsOf("pay", "orders")).toEqual([]);
   });
 });
 

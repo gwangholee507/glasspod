@@ -174,11 +174,14 @@ export function podItem(
   };
 }
 
-// hpa는 이 Deployment를 겨냥한 HPA입니다(ClusterState.hpaOf, docs/guides/T24.md 결정 10).
+// hpa는 이 Deployment를 겨냥한 HPA(ClusterState.hpaOf, docs/guides/T24.md 결정 10),
+// revisions는 ReplicaSet revision(ClusterState.revisionsOf, docs/guides/T29.md 결정 14)입니다.
 export function deploymentItem(
   summary: DeploymentSummary,
   hpa?: HpaSummary,
+  revisions: readonly number[] = [],
 ): DeploymentItem {
+  const [revision, previousRevision] = revisions;
   return {
     namespace: summary.namespace,
     name: summary.name,
@@ -186,6 +189,11 @@ export function deploymentItem(
     desired: summary.desired,
     ready: summary.ready,
     available: summary.available,
+    ...(summary.paused === undefined ? {} : { paused: summary.paused }),
+    ...(summary.recreate === undefined ? {} : { recreate: summary.recreate }),
+    ...(summary.rolling === undefined ? {} : { rolling: summary.rolling }),
+    ...(revision === undefined ? {} : { revision }),
+    ...(previousRevision === undefined ? {} : { previousRevision }),
     ...(hpa === undefined
       ? {}
       : {

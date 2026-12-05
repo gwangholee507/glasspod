@@ -125,6 +125,7 @@ export class PodFeed {
       const item = deploymentItem(
         summary,
         this.cluster.hpaOf(summary.namespace, summary.name),
+        this.cluster.revisionsOf(summary.namespace, summary.name),
       );
       nextDeployments.set(podKey(item), { item, json: JSON.stringify(item) });
     }

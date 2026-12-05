@@ -204,6 +204,14 @@ export interface DeploymentItem {
   available: number;
   // 이 Deployment를 겨냥한 HPA가 있을 때만 있습니다(T24).
   hpa?: DeploymentHpa;
+  // 아래 셋은 참일 때만 있습니다(docs/guides/T29.md 결정 14).
+  // paused: 배포 일시 중지(spec.paused), recreate: 배포 방식이 Recreate, rolling: 롤아웃이 진행 중
+  paused?: true;
+  recreate?: true;
+  rolling?: true;
+  // watch한 ReplicaSet 가운데 revision이 가장 큰 것(지금)과 둘째(롤백이 되돌릴 것)입니다. 없으면 없습니다(T29).
+  revision?: number;
+  previousRevision?: number;
 }
 
 // GET /api/pods 본문이자 SSE의 pods 이벤트입니다.
@@ -359,9 +367,15 @@ export interface PodListChanges {
 
 // 조치 종류입니다.
 // restart-pod: Pod 재시작(삭제 → 컨트롤러가 새로 만듦), isolate-pod: 트래픽에서 빼기(T23), delete-pod: 격리된 Pod 삭제(T23),
-// scale-deployment: Deployment의 replica 수 바꾸기(T24). 앞의 셋은 Pod, 스케일은 Deployment가 대상입니다.
+// scale-deployment: Deployment의 replica 수 바꾸기(T24), restart-deployment: 전체 재시작(T29),
+// rollback-deployment: 바로 이전 revision의 Pod 템플릿으로 되돌리기(T29). 앞의 셋은 Pod, 뒤의 셋은 Deployment가 대상입니다.
 export type ActionKind =
-  "restart-pod" | "isolate-pod" | "delete-pod" | "scale-deployment";
+  | "restart-pod"
+  | "isolate-pod"
+  | "delete-pod"
+  | "scale-deployment"
+  | "restart-deployment"
+  | "rollback-deployment";
 
 // 조치 요청 본문이 틀렸을 때의 오류 코드입니다. 이 요청은 기록하지 않습니다.
 // invalid-request: 본문이 JSON이 아니거나 모양이 틀림, 모르는 조치, Content-Type이 JSON이 아님(415)
@@ -378,6 +392,9 @@ export type ActionErrorCode =
   | "target-isolated"
   | "target-not-isolated"
   | "cannot-isolate"
+  // T29: 배포가 일시 중지된 Deployment, 되돌릴 이전 revision이 없음
+  | "target-paused"
+  | "no-previous-revision"
   | "action-in-progress"
   | "kube-forbidden"
   | "kube-error"
@@ -406,6 +423,14 @@ export interface ActionScale {
   hpa?: string;
 }
 
+// 롤백의 기록입니다(docs/guides/T29.md 결정 17). 되돌리기 전의 지금 revision, 되돌린 revision(쿠버네티스가 새 번호를 매기기 전),
+// 그 ReplicaSet 이름입니다.
+export interface ActionRollback {
+  fromRevision: number;
+  toRevision: number;
+  replicaSet: string;
+}
+
 export type ActionResult = "succeeded" | "failed";
 
 // 조치 기록입니다(결정 10). 서버 저장소도 이 모양 그대로 남깁니다.
@@ -430,6 +455,8 @@ export interface ActionItem {
   isolation?: { labels: Record<string, string>; services: string[] };
   // 스케일 조정만: 성공·실패 모두 있습니다(T24 결정 8).
   scale?: ActionScale;
+  // 롤백만: 서버가 되돌릴 계획을 세운 뒤에만 있습니다(T29 결정 17).
+  rollback?: ActionRollback;
 }
 
 // 트래픽에서 빼기의 계획입니다(T23 결정 6, 10). 실행할 때도 같은 규칙으로 다시 계산합니다.
@@ -451,15 +478,50 @@ export interface IsolationPlanBody {
   plan: IsolationPlan;
 }
 
+// 롤백하면 바뀌는 것 하나입니다(docs/guides/T29.md 결정 16). 환경변수와 주석의 값은 담지 않습니다.
+export interface RollbackChange {
+  // 컨테이너(initContainers 포함)의 변화면 컨테이너 이름입니다.
+  container?: string;
+  // image, env, label, annotation, container(컨테이너 자체), 그 밖은 바뀌는 필드 이름(resources, command, volumes 등)입니다.
+  field: string;
+  // env는 변수 이름, label·annotation은 키입니다.
+  key?: string;
+  // 되돌리면 생기는 일입니다.
+  change: "added" | "removed" | "changed";
+  // field가 image일 때만: 지금 이미지와 되돌릴 이미지입니다.
+  from?: string;
+  to?: string;
+}
+
+// 롤백의 계획입니다(T29 결정 15). 실행할 때도 같은 규칙으로 다시 계산합니다.
+export interface RollbackPlan {
+  // 지금 revision과 되돌릴(바로 이전) revision입니다.
+  fromRevision: number;
+  toRevision: number;
+  // 되돌릴 Pod 템플릿을 가진 ReplicaSet입니다. createdAt은 만든 시각(ms)입니다.
+  replicaSet: { name: string; uid: string; createdAt?: number };
+  changes: RollbackChange[];
+}
+
+// GET /api/deployments/:namespace/:name/rollback-plan 성공 본문입니다. uid는 계산할 때 읽은 Deployment의 uid입니다.
+export interface RollbackPlanBody {
+  serverTime: number;
+  deployment: PodRef;
+  uid: string;
+  plan: RollbackPlan;
+}
+
 // POST /api/actions 본문입니다.
 export interface ActionRequest {
   action: ActionKind;
-  // Pod 조치는 Pod, 스케일 조정은 Deployment의 namespace와 이름입니다.
+  // Pod 조치는 Pod, 그 밖의 조치는 Deployment의 namespace와 이름입니다.
   target: { namespace: string; name: string };
   // 화면이 확인한 대상(Pod 또는 Deployment)의 uid입니다(결정 7). 지금 uid와 다르면 409 target-changed입니다.
   expectedUid: string;
   // 스케일 조정만: 바꿀 replica 수(0~20 정수, T24 결정 2)입니다. 다른 조치는 무시합니다.
   replicas?: number;
+  // 롤백만(필수): 미리 보기에서 본 이전 ReplicaSet의 uid입니다. 지금의 이전 revision이 다르면 409 target-changed입니다(T29 결정 5).
+  expectedReplicaSetUid?: string;
 }
 
 // POST /api/actions 성공 본문입니다.

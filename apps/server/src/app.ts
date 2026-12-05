@@ -10,6 +10,7 @@ import type {
   ApiErrorBody,
   IsolationPlanBody,
   PodRef,
+  RollbackPlanBody,
   QueryErrorCode,
   RulesBody,
   RulesView,
@@ -184,6 +185,35 @@ export function createApp(deps: AppDependencies): Express {
       const body: IsolationPlanBody = {
         serverTime: now(),
         pod,
+        uid: outcome.uid,
+        plan: outcome.plan,
+      };
+      response.json(body);
+    },
+  );
+
+  // 롤백 미리 보기입니다(docs/guides/T29.md 결정 15). 되돌릴 revision과 바뀌는 것입니다.
+  // 쿠버네티스에서 Deployment와 ReplicaSet을 읽으므로 최대 10초씩 걸릴 수 있습니다. 기록하지 않습니다.
+  app.get(
+    "/api/deployments/:namespace/:name/rollback-plan",
+    async (request, response) => {
+      const deployment: PodRef = {
+        namespace: request.params.namespace,
+        name: request.params.name,
+      };
+      const outcome = await actions.previewRollback(deployment);
+      if (!outcome.ok) {
+        sendError(
+          response,
+          outcome.failure.status,
+          outcome.failure.error,
+          outcome.failure.detail,
+        );
+        return;
+      }
+      const body: RollbackPlanBody = {
+        serverTime: now(),
+        deployment,
         uid: outcome.uid,
         plan: outcome.plan,
       };

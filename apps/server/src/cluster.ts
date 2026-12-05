@@ -9,6 +9,7 @@ import type {
 } from "@kubernetes/client-node";
 import type { PodIsolation } from "@glasspod/protocol";
 import { readIsolation } from "./isolation.js";
+import { REVISION_ANNOTATION, parseRevision } from "./rollout.js";
 
 export interface PodTermination {
   container: string;
@@ -43,6 +44,10 @@ export interface DeploymentSummary {
   desired: number;
   ready: number;
   available: number;
+  // 아래 셋은 참일 때만 있습니다(docs/guides/T29.md 결정 14).
+  paused?: true;
+  recreate?: true;
+  rolling?: true;
 }
 
 export interface ReplicaSetSummary {
@@ -80,6 +85,9 @@ const DEPLOYMENT_FIELDS = [
   "desired",
   "ready",
   "available",
+  "paused",
+  "recreate",
+  "rolling",
 ] as const satisfies readonly (keyof DeploymentSummary)[];
 const REPLICA_SET_FIELDS = [
   "deployment",
@@ -91,8 +99,6 @@ const HPA_FIELDS = [
   "minReplicas",
   "maxReplicas",
 ] as const satisfies readonly (keyof HpaSummary)[];
-
-const REVISION_ANNOTATION = "deployment.kubernetes.io/revision";
 
 // list 결과는 client-node가 날짜를 Date로 바꾸지만, watch로 온 객체는 JSON 그대로라 문자열입니다.
 function isoTime(value: unknown): string | undefined {
@@ -184,14 +190,33 @@ export function summarizePod(pod: V1Pod): PodSummary {
   };
 }
 
+// 롤아웃이 진행 중입니다: 컨트롤러가 마지막 변경을 아직 보지 않았거나, 새 템플릿의 Pod가 원하는 수보다 적거나,
+// 옛 템플릿의 Pod가 남아 있습니다(docs/guides/T29.md 결정 14).
+function isRolling(deployment: V1Deployment, desired: number): boolean {
+  const status = deployment.status;
+  const updated = status?.updatedReplicas ?? 0;
+  return (
+    (status?.observedGeneration ?? 0) <
+      (deployment.metadata?.generation ?? 0) ||
+    updated < desired ||
+    (status?.replicas ?? 0) > updated
+  );
+}
+
 export function summarizeDeployment(
   deployment: V1Deployment,
 ): DeploymentSummary {
+  const desired = deployment.spec?.replicas ?? 1;
   return {
     ...identity(deployment.metadata),
-    desired: deployment.spec?.replicas ?? 1,
+    desired,
     ready: deployment.status?.readyReplicas ?? 0,
     available: deployment.status?.availableReplicas ?? 0,
+    ...(deployment.spec?.paused === true ? { paused: true as const } : {}),
+    ...(deployment.spec?.strategy?.type === "Recreate"
+      ? { recreate: true as const }
+      : {}),
+    ...(isRolling(deployment, desired) ? { rolling: true as const } : {}),
   };
 }
 
@@ -312,6 +337,19 @@ export class ClusterState {
       return undefined;
     }
     return this.replicaSets.get(pod.namespace, pod.replicaSet)?.deployment;
+  }
+
+  // 이 Deployment의 ReplicaSet revision입니다. 큰 것부터이고, 첫째가 지금, 둘째가 롤백이 되돌릴 것입니다(T29 결정 14).
+  revisionsOf(namespace: string, deployment: string): number[] {
+    return this.replicaSets
+      .list()
+      .filter(
+        (replicaSet) =>
+          replicaSet.namespace === namespace &&
+          replicaSet.deployment === deployment,
+      )
+      .flatMap((replicaSet) => parseRevision(replicaSet.revision) ?? [])
+      .sort((a, b) => b - a);
   }
 
   // 이 Deployment를 겨냥한 HPA 가운데 이름순 첫째입니다(T24 결정 9). 없으면 undefined입니다.

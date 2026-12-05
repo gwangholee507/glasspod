@@ -1,11 +1,12 @@
 // 조치 API입니다(docs/guides/T21.md 결정 5, 11). 조치 실행은 POST, 기록은 GET입니다.
-// 트래픽에서 빼기 미리 보기도 여기 있습니다(docs/guides/T23.md 결정 10).
+// 트래픽에서 빼기(docs/guides/T23.md 결정 10)와 롤백(docs/guides/T29.md 결정 15)의 미리 보기도 여기 있습니다.
 import type {
   ActionBody,
   ActionRequest,
   ActionsBody,
   IsolationPlanBody,
   PodRef,
+  RollbackPlanBody,
 } from "@glasspod/protocol";
 import { getJson, postJson } from "./client.js";
 import type { ApiResult } from "./client.js";
@@ -38,6 +39,17 @@ export function getIsolationPlan(
 ): Promise<ApiResult<IsolationPlanBody>> {
   return getJson<IsolationPlanBody>(
     `/api/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/isolation-plan`,
+    signal,
+  );
+}
+
+// 롤백하면 되돌릴 이전 revision과 바뀌는 것입니다. 서버가 쿠버네티스에서 읽습니다.
+export function getRollbackPlan(
+  deployment: PodRef,
+  signal?: AbortSignal,
+): Promise<ApiResult<RollbackPlanBody>> {
+  return getJson<RollbackPlanBody>(
+    `/api/deployments/${encodeURIComponent(deployment.namespace)}/${encodeURIComponent(deployment.name)}/rollback-plan`,
     signal,
   );
 }

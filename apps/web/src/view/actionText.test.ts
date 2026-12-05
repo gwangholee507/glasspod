@@ -407,8 +407,39 @@ describe("scale-deployment", () => {
       }),
     ).toBe("HTTP 404 · Deployment가 이미 지워져 있습니다.");
     expect(errorSentence("target-changed", "deployment")).toBe(
-      "같은 이름의 다른 Deployment로 바뀌었습니다. 목록을 다시 보고 실행합니다.",
+      "Deployment가 그사이 바뀌었습니다(새 배포가 있었거나 같은 이름의 다른 Deployment). 목록을 다시 보고 실행합니다.",
     );
+  });
+
+  it("describes a full restart, a rollback and why they are refused", () => {
+    const target = scaled.target;
+    expect(
+      actionSentence(action({ action: "restart-deployment", target })),
+    ).toBe(
+      "Deployment orders의 전체 재시작을 시작했습니다. ReplicaSet이 Pod를 새로 만듭니다.",
+    );
+    expect(
+      actionSentence(
+        action({
+          action: "rollback-deployment",
+          target,
+          rollback: { fromRevision: 7, toRevision: 6, replicaSet: "orders-6f" },
+        }),
+      ),
+    ).toBe(
+      "Deployment orders의 템플릿을 revision 7에서 revision 6(ReplicaSet orders-6f)의 것으로 되돌렸습니다.",
+    );
+    expect(
+      actionSentence(
+        action({
+          action: "rollback-deployment",
+          target,
+          result: "failed",
+          error: "no-previous-revision",
+        }),
+      ),
+    ).toBe("되돌릴 이전 revision이 없습니다.");
+    expect(errorSentence("target-paused", "deployment")).toContain("일시 중지");
   });
 
   it("keeps deployment actions out of a pod with the same name", () => {

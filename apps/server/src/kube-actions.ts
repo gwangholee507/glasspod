@@ -1,4 +1,5 @@
-// 조치가 부르는 쿠버네티스 API입니다(docs/guides/T21.md 결정 8, 9, docs/guides/T23.md 결정 8, docs/guides/T24.md 결정 7).
+// 조치가 부르는 쿠버네티스 API입니다(docs/guides/T21.md 결정 8, 9, docs/guides/T23.md 결정 8, docs/guides/T24.md 결정 7,
+// docs/guides/T29.md 결정 6, 7, 9).
 // 조치를 더할 때 여기에 메서드를 더합니다.
 // 서버의 ServiceAccount(클러스터 안) 또는 GLASSPOD_KUBE_CONTEXT의 kubeconfig로 부릅니다. watch와 같은 연결입니다.
 import {
@@ -6,6 +7,8 @@ import {
   CoreV1Api,
   Observable,
   PatchStrategy,
+  ResponseContext,
+  SelfDecodingBody,
   setHeaderOptions,
 } from "@kubernetes/client-node";
 import type {
@@ -16,6 +19,8 @@ import type {
 import type { PodRef } from "@glasspod/protocol";
 import { readIsolation } from "./isolation.js";
 import type { KubeConnection } from "./kube.js";
+import { parseDeploymentObject, parseReplicaSetList } from "./rollout.js";
+import type { JsonObject } from "./rollout.js";
 
 // 쿠버네티스가 이 시간 안에 답하지 않으면 요청을 끊습니다. 실행됐는지는 알 수 없습니다(결정 8).
 export const KUBE_ACTION_TIMEOUT_MS = 10_000;
@@ -49,6 +54,27 @@ export interface KubeScaleObject {
   replicas: number;
 }
 
+// 전체 재시작과 롤백이 새로 읽는 Deployment입니다. template은 쿠버네티스가 준 JSON 그대로입니다(T29 결정 9).
+export interface KubeDeploymentObject {
+  uid: string;
+  generation: number;
+  observedGeneration: number;
+  paused: boolean;
+  annotations: Record<string, string>;
+  template: JsonObject;
+}
+
+// 롤백이 고르는 ReplicaSet입니다. owner는 controller인 Deployment의 uid입니다.
+export interface KubeRevisionObject {
+  name: string;
+  uid: string;
+  owner: string | undefined;
+  revision: number | undefined;
+  createdAt: number | undefined;
+  annotations: Record<string, string>;
+  template: JsonObject;
+}
+
 // 스케일 조정의 merge patch 본문입니다(T24 결정 7). metadata.uid는 precondition이라 같은 이름의 새 Deployment면
 // 쿠버네티스가 409로 거부합니다. resourceVersion은 넣지 않습니다(Deployment status가 자주 바뀌어 헛된 충돌이 남).
 export function scalePatch(uid: string, replicas: number): object {
@@ -77,11 +103,31 @@ export interface KubeActions {
     uid: string,
     replicas: number,
   ): Promise<void>;
+  readDeployment(
+    namespace: string,
+    name: string,
+  ): Promise<KubeDeploymentObject>;
+  listReplicaSets(namespace: string): Promise<KubeRevisionObject[]>;
+  // merge patch입니다(전체 재시작, restartPatch). 본문의 metadata.uid가 지금과 다르면 쿠버네티스가 422로 거부합니다.
+  mergePatchDeployment(
+    namespace: string,
+    name: string,
+    body: object,
+  ): Promise<void>;
+  // JSON Patch입니다(롤백, planRollback). test 연산이 맞지 않으면 쿠버네티스가 422로 거부합니다.
+  jsonPatchDeployment(
+    namespace: string,
+    name: string,
+    operations: readonly object[],
+  ): Promise<void>;
 }
 
 // 요청마다 시간 제한 신호를 넣는 미들웨어입니다. client-node의 기본 미들웨어(User-Agent) 뒤에 붙입니다.
+// keepBody를 주면 응답 본문을 글 그대로 건넵니다. client-node의 모델은 모르는 필드를 버리므로
+// 롤백에 쓸 객체는 이 글을 읽습니다(docs/guides/T29.md 결정 9).
 function timeoutOptions(
   timeoutMs: number,
+  keepBody?: (text: string) => void,
 ): ConfigurationOptions<ObservableMiddleware> {
   return {
     middleware: [
@@ -90,7 +136,22 @@ function timeoutOptions(
           request.setSignal(AbortSignal.timeout(timeoutMs));
           return new Observable(Promise.resolve(request));
         },
-        post: (response) => new Observable(Promise.resolve(response)),
+        post: (response) => {
+          if (keepBody === undefined) {
+            return new Observable(Promise.resolve(response));
+          }
+          // 본문은 한 번만 읽을 수 있으므로 읽은 글로 응답을 다시 만들어 넘깁니다.
+          return new Observable(
+            response.body.text().then((text) => {
+              keepBody(text);
+              return new ResponseContext(
+                response.httpStatusCode,
+                response.headers,
+                new SelfDecodingBody(Promise.resolve(Buffer.from(text))),
+              );
+            }),
+          );
+        },
       },
     ],
     middlewareMergeStrategy: "append",
@@ -200,6 +261,50 @@ export function createKubeActions(
         setHeaderOptions(
           "Content-Type",
           PatchStrategy.MergePatch,
+          timeoutOptions(timeoutMs),
+        ),
+      );
+    },
+
+    async readDeployment(namespace, name) {
+      let body = "";
+      await apps.readNamespacedDeployment(
+        { namespace, name },
+        timeoutOptions(timeoutMs, (text) => {
+          body = text;
+        }),
+      );
+      return parseDeploymentObject(JSON.parse(body));
+    },
+
+    async listReplicaSets(namespace) {
+      let body = "";
+      await apps.listNamespacedReplicaSet(
+        { namespace },
+        timeoutOptions(timeoutMs, (text) => {
+          body = text;
+        }),
+      );
+      return parseReplicaSetList(JSON.parse(body));
+    },
+
+    async mergePatchDeployment(namespace, name, body) {
+      await apps.patchNamespacedDeployment(
+        { namespace, name, body },
+        setHeaderOptions(
+          "Content-Type",
+          PatchStrategy.MergePatch,
+          timeoutOptions(timeoutMs),
+        ),
+      );
+    },
+
+    async jsonPatchDeployment(namespace, name, operations) {
+      await apps.patchNamespacedDeployment(
+        { namespace, name, body: operations },
+        setHeaderOptions(
+          "Content-Type",
+          PatchStrategy.JsonPatch,
           timeoutOptions(timeoutMs),
         ),
       );

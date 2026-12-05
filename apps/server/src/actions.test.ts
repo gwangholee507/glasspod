@@ -10,7 +10,12 @@ import {
 import { ClusterState } from "./cluster.js";
 import type { PodSummary } from "./cluster.js";
 import { scalePatch } from "./kube-actions.js";
-import type { KubeActions } from "./kube-actions.js";
+import type {
+  KubeActions,
+  KubeDeploymentObject,
+  KubeRevisionObject,
+} from "./kube-actions.js";
+import { planRollback, restartPatch } from "./rollout.js";
 import { MemoryStore } from "./store/memory.js";
 
 const POD: PodRef = { namespace: "shop", name: "orders-1" };
@@ -54,6 +59,45 @@ function request(overrides: Partial<ActionRequest> = {}): ActionRequest {
   };
 }
 
+function template(image: string, hash?: string) {
+  return {
+    metadata: {
+      labels: {
+        app: "orders",
+        ...(hash === undefined ? {} : { "pod-template-hash": hash }),
+      },
+    },
+    spec: { containers: [{ name: "app", image }] },
+  };
+}
+
+// 지금 revision 3인 Deployment입니다.
+function deploymentObject(
+  overrides: Partial<KubeDeploymentObject> = {},
+): KubeDeploymentObject {
+  return {
+    uid: "dep-uid",
+    generation: 4,
+    observedGeneration: 4,
+    paused: false,
+    annotations: { "deployment.kubernetes.io/revision": "3" },
+    template: template("orders:3"),
+    ...overrides,
+  };
+}
+
+function revision(number: number): KubeRevisionObject {
+  return {
+    name: `orders-r${number}`,
+    uid: `rs-${number}`,
+    owner: "dep-uid",
+    revision: number,
+    createdAt: number * 1_000,
+    annotations: { "deployment.kubernetes.io/revision": String(number) },
+    template: template(`orders:${number}`, `r${number}`),
+  };
+}
+
 // 가짜 쿠버네티스입니다. 데모 앱처럼 Service와 ReplicaSet이 app 라벨을 함께 씁니다.
 function fakeKube(overrides: Partial<KubeActions> = {}) {
   const kube = {
@@ -80,6 +124,19 @@ function fakeKube(overrides: Partial<KubeActions> = {}) {
       async () => ({ uid: "dep-uid", replicas: 3 }),
     ),
     patchDeploymentScale: vi.fn<KubeActions["patchDeploymentScale"]>(
+      async () => {},
+    ),
+    readDeployment: vi.fn<KubeActions["readDeployment"]>(async () =>
+      deploymentObject(),
+    ),
+    listReplicaSets: vi.fn<KubeActions["listReplicaSets"]>(async () => [
+      revision(2),
+      revision(3),
+    ]),
+    mergePatchDeployment: vi.fn<KubeActions["mergePatchDeployment"]>(
+      async () => {},
+    ),
+    jsonPatchDeployment: vi.fn<KubeActions["jsonPatchDeployment"]>(
       async () => {},
     ),
   };
@@ -156,6 +213,39 @@ describe("parseActionRequest", () => {
     ["string replicas", { ...scaleRequest(), replicas: "3" }],
   ])("rejects %s", (_label, body) => {
     expect(parseActionRequest(body).ok).toBe(false);
+  });
+
+  it("requires the previous replicaset uid only for a rollback", () => {
+    const rollback = {
+      action: "rollback-deployment",
+      target: DEPLOYMENT,
+      expectedUid: "dep-uid",
+      expectedReplicaSetUid: "rs-2",
+    };
+    expect(parseActionRequest(rollback)).toEqual({
+      ok: true,
+      request: rollback,
+    });
+    for (const expectedReplicaSetUid of [undefined, "", 2]) {
+      expect(
+        parseActionRequest({ ...rollback, expectedReplicaSetUid }).ok,
+      ).toBe(false);
+    }
+    // 전체 재시작은 expectedReplicaSetUid와 replicas를 무시합니다.
+    expect(
+      parseActionRequest({
+        ...rollback,
+        action: "restart-deployment",
+        replicas: 99,
+      }),
+    ).toEqual({
+      ok: true,
+      request: {
+        action: "restart-deployment",
+        target: DEPLOYMENT,
+        expectedUid: "dep-uid",
+      },
+    });
   });
 
   it("accepts replicas only for scaling, from 0 to the limit", () => {
@@ -637,6 +727,218 @@ describe("ActionService scale-deployment", () => {
         )
       ).status,
     ).toBe(200);
+    finish();
+    expect((await first).status).toBe(200);
+  });
+});
+
+function restartAllRequest(): ActionRequest {
+  return {
+    action: "restart-deployment",
+    target: DEPLOYMENT,
+    expectedUid: "dep-uid",
+  };
+}
+
+function rollbackRequest(
+  overrides: Partial<ActionRequest> = {},
+): ActionRequest {
+  return {
+    action: "rollback-deployment",
+    target: DEPLOYMENT,
+    expectedUid: "dep-uid",
+    expectedReplicaSetUid: "rs-2",
+    ...overrides,
+  };
+}
+
+// Deployment 본체 patch의 uid 다름과 JSON Patch test 실패는 422입니다(T29 결정 10).
+function invalid(): ApiException<string> {
+  return new ApiException(422, "", JSON.stringify({ message: "invalid" }), {});
+}
+
+describe("ActionService restart-deployment and rollback-deployment", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("restarts with the kubectl annotation patch", async () => {
+    const { service, kube } = setup();
+    const outcome = await service.run(restartAllRequest(), { kind: "user" });
+    expect(kube.mergePatchDeployment).toHaveBeenCalledWith(
+      "shop",
+      "orders",
+      restartPatch("dep-uid", 1_010),
+    );
+    expect(outcome).toEqual({
+      status: 200,
+      item: {
+        id: "id-1",
+        action: "restart-deployment",
+        target: { kind: "deployment", ...DEPLOYMENT, uid: "dep-uid" },
+        actor: { kind: "user" },
+        requestedAt: 1_005,
+        finishedAt: 1_015,
+        result: "succeeded",
+      },
+    });
+  });
+
+  it("rolls back to the previous revision it showed and records both", async () => {
+    const { service, kube } = setup();
+    const outcome = await service.run(rollbackRequest(), { kind: "user" });
+    const planned = planRollback(deploymentObject(), [
+      revision(2),
+      revision(3),
+    ]);
+    expect(planned.ok).toBe(true);
+    expect(kube.jsonPatchDeployment).toHaveBeenCalledWith(
+      "shop",
+      "orders",
+      planned.ok ? planned.operations : [],
+    );
+    expect(outcome.status).toBe(200);
+    expect(outcome.item.rollback).toEqual({
+      fromRevision: 3,
+      toRevision: 2,
+      replicaSet: "orders-r2",
+    });
+  });
+
+  it("does not roll back when the previous revision is another one", async () => {
+    const { service, kube } = setup();
+    const outcome = await service.run(
+      rollbackRequest({ expectedReplicaSetUid: "rs-1" }),
+      { kind: "user" },
+    );
+    expect(outcome.status).toBe(409);
+    expect(outcome.item.error).toBe("target-changed");
+    expect(outcome.item.rollback).toBeUndefined();
+    expect(kube.jsonPatchDeployment).not.toHaveBeenCalled();
+  });
+
+  it("refuses a paused deployment but still scales it", async () => {
+    const context = setup();
+    context.cluster.deployments.set({
+      namespace: "shop",
+      name: "orders",
+      uid: "dep-uid",
+      desired: 3,
+      ready: 3,
+      available: 3,
+      paused: true,
+    });
+    for (const body of [restartAllRequest(), rollbackRequest()]) {
+      const outcome = await context.service.run(body, { kind: "user" });
+      expect(outcome.status).toBe(409);
+      expect(outcome.item.error).toBe("target-paused");
+    }
+    expect(context.kube.readDeployment).not.toHaveBeenCalled();
+    expect(
+      (await context.service.run(scaleRequest(), { kind: "user" })).status,
+    ).toBe(200);
+
+    // watch가 아직 모르는 일시 중지는 새로 읽은 값으로 거부합니다.
+    const fresh = fakeKube({
+      readDeployment: vi.fn<KubeActions["readDeployment"]>(async () =>
+        deploymentObject({ paused: true }),
+      ),
+    });
+    const late = setup({ kube: fresh });
+    for (const body of [restartAllRequest(), rollbackRequest()]) {
+      expect((await late.service.run(body, { kind: "user" })).item.error).toBe(
+        "target-paused",
+      );
+    }
+    expect(fresh.mergePatchDeployment).not.toHaveBeenCalled();
+    expect(fresh.jsonPatchDeployment).not.toHaveBeenCalled();
+  });
+
+  it("reads the deployment again to explain a rejected patch", async () => {
+    const cases: [
+      ActionRequest,
+      Partial<KubeDeploymentObject> | ApiException<string>,
+      number,
+      string,
+    ][] = [
+      [restartAllRequest(), { uid: "dep-new" }, 409, "target-changed"],
+      // 재시작은 spec이 바뀐 것을 따지지 않으므로 422는 그대로 오류입니다.
+      [restartAllRequest(), { generation: 5 }, 502, "kube-error"],
+      [rollbackRequest(), { generation: 5 }, 409, "target-changed"],
+      [rollbackRequest(), {}, 502, "kube-error"],
+      [
+        rollbackRequest(),
+        new ApiException(404, "", "", {}),
+        404,
+        "target-not-found",
+      ],
+    ];
+    for (const [body, after, status, error] of cases) {
+      const readDeployment = vi
+        .fn<KubeActions["readDeployment"]>(async () => {
+          if (after instanceof ApiException) {
+            throw after;
+          }
+          return deploymentObject(after);
+        })
+        .mockImplementationOnce(async () => deploymentObject());
+      const reject = async () => {
+        throw invalid();
+      };
+      const { service } = setup({
+        kube: fakeKube({
+          readDeployment,
+          mergePatchDeployment: reject,
+          jsonPatchDeployment: reject,
+        }),
+      });
+      const outcome = await service.run(body, { kind: "user" });
+      expect([outcome.status, outcome.item.error]).toEqual([status, error]);
+      expect(readDeployment).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it("previews a rollback without recording it", async () => {
+    const { service, store, kube } = setup();
+    expect(await service.previewRollback(DEPLOYMENT)).toMatchObject({
+      ok: true,
+      uid: "dep-uid",
+      plan: { fromRevision: 3, toRevision: 2, replicaSet: { uid: "rs-2" } },
+    });
+    expect(kube.jsonPatchDeployment).not.toHaveBeenCalled();
+    expect(await store.actions({ namespace: "shop" })).toEqual([]);
+
+    const single = setup({
+      kube: fakeKube({ listReplicaSets: async () => [revision(3)] }),
+    });
+    expect(await single.service.previewRollback(DEPLOYMENT)).toMatchObject({
+      ok: false,
+      failure: { status: 409, error: "no-previous-revision" },
+    });
+    expect(
+      await setup().service.previewRollback({ namespace: "shop", name: "x" }),
+    ).toMatchObject({ ok: false, failure: { error: "target-not-found" } });
+  });
+
+  it("runs one deployment action at a time", async () => {
+    let finish: () => void = () => {};
+    const { service } = setup({
+      kube: fakeKube({
+        mergePatchDeployment: () =>
+          new Promise<void>((resolve) => (finish = resolve)),
+      }),
+    });
+    const first = service.run(restartAllRequest(), { kind: "user" });
+    for (const body of [rollbackRequest(), scaleRequest()]) {
+      expect((await service.run(body, { kind: "user" })).item.error).toBe(
+        "action-in-progress",
+      );
+    }
     finish();
     expect((await first).status).toBe(200);
   });

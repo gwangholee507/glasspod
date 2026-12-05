@@ -182,3 +182,21 @@ export function ScaleIcon({ className }: IconProps) {
     </Icon>
   );
 }
+
+// 전체 재시작(마주 도는 화살표 둘)
+export function RestartAllIcon({ className }: IconProps) {
+  return (
+    <Icon className={className}>
+      <path d="M4 11a8 8 0 0 1 13.7-5.4M18 2.5V6h-3.5M20 13a8 8 0 0 1-13.7 5.4M6 21.5V18h3.5" />
+    </Icon>
+  );
+}
+
+// 롤백(되돌아가는 화살표)
+export function RollbackIcon({ className }: IconProps) {
+  return (
+    <Icon className={className}>
+      <path d="M9 4L4 9l5 5M4 9h10a5.5 5.5 0 0 1 0 11h-3" />
+    </Icon>
+  );
+}

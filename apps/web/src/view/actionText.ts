@@ -1,6 +1,6 @@
 // 조치를 화면 글로 바꾸고, 기록을 합치고 거르고, 재시작·트래픽에서 빼기·스케일 조정의 영향을 계산하는 순수 함수입니다
 // (docs/guides/T21.md, docs/guides/T23.md, docs/guides/T24.md). 서버의 기록은 코드(error, kubeStatus)이므로
-// 문장은 여기서 만듭니다(T21 결정 22, '결과 문장').
+// 문장은 여기서 만듭니다(T21 결정 22, '결과 문장'). 전체 재시작·롤백의 서랍 글은 rolloutText.ts입니다(T29).
 import type {
   ActionActor,
   ActionItem,
@@ -24,6 +24,8 @@ export const ACTION_LABEL: Record<ActionKind, string> = {
   "isolate-pod": "트래픽에서 빼기",
   "delete-pod": "Pod 삭제",
   "scale-deployment": "스케일 조정",
+  "restart-deployment": "전체 재시작",
+  "rollback-deployment": "롤백",
 };
 
 // 조치 기록 화면의 '조치' 거르기 순서입니다.
@@ -32,10 +34,16 @@ export const ACTION_KINDS: readonly ActionKind[] = [
   "isolate-pod",
   "delete-pod",
   "scale-deployment",
+  "restart-deployment",
+  "rollback-deployment",
 ];
 
-// Pod가 대상인 조치입니다. 상세 머리줄의 버튼입니다(스케일 조정은 Deployment 카드, docs/guides/T24.md 결정 1).
-export type PodActionKind = Exclude<ActionKind, "scale-deployment">;
+// Deployment가 대상인 조치입니다. 한눈에 보기의 Deployment 카드 버튼입니다(docs/guides/T24.md 결정 1, T29 결정 18).
+export type DeploymentActionKind =
+  "scale-deployment" | "restart-deployment" | "rollback-deployment";
+
+// Pod가 대상인 조치입니다. 상세 머리줄의 버튼입니다.
+export type PodActionKind = Exclude<ActionKind, DeploymentActionKind>;
 
 export const POD_ACTION_KINDS: readonly PodActionKind[] = [
   "restart-pod",
@@ -69,6 +77,9 @@ const ERROR_SENTENCE: Record<string, string> = {
     "격리된 Pod만 지울 수 있습니다. 먼저 트래픽에서 뺍니다.",
   "cannot-isolate":
     "이 Pod는 트래픽에서 뺄 수 없습니다(이 Pod를 고르는 Service가 없거나 떼어 낼 라벨이 없음).",
+  "target-paused":
+    "Deployment의 배포가 일시 중지되어 있습니다. kubectl rollout resume 뒤에 실행합니다.",
+  "no-previous-revision": "되돌릴 이전 revision이 없습니다.",
   "action-in-progress": "이 대상에 실행 중인 조치가 있습니다.",
   "kube-forbidden": "서버에 이 조치 권한이 없습니다(RBAC Role).",
   "kube-error": "쿠버네티스가 조치를 거부했습니다.",
@@ -76,11 +87,11 @@ const ERROR_SENTENCE: Record<string, string> = {
     "쿠버네티스가 10초 안에 답하지 않았습니다. 실행됐는지 목록에서 확인합니다.",
 };
 
-// 대상이 Deployment(스케일 조정)일 때 문장이 다른 오류 코드입니다(T24 '결과 문장').
+// 대상이 Deployment일 때 문장이 다른 오류 코드입니다(T24 '결과 문장', T29 결정 20).
 const DEPLOYMENT_ERROR_SENTENCE: Record<string, string> = {
   "target-not-found": "Deployment가 이미 지워져 있습니다.",
   "target-changed":
-    "같은 이름의 다른 Deployment로 바뀌었습니다. 목록을 다시 보고 실행합니다.",
+    "Deployment가 그사이 바뀌었습니다(새 배포가 있었거나 같은 이름의 다른 Deployment). 목록을 다시 보고 실행합니다.",
 };
 
 export function errorSentence(code: string, kind: TargetKind = "pod"): string {
@@ -133,6 +144,15 @@ function successSentence(item: ActionItem): string {
       return scale?.hpa === undefined
         ? changed
         : `${changed} HPA가 다시 바꿀 수 있습니다(${scale.hpa}).`;
+    }
+    case "restart-deployment":
+      return `Deployment ${item.target.name}의 전체 재시작을 시작했습니다. ReplicaSet이 Pod를 새로 만듭니다.`;
+    case "rollback-deployment": {
+      const rollback = item.rollback;
+      const subject = `Deployment ${item.target.name}의 템플릿을`;
+      return rollback === undefined
+        ? `${subject} 이전 revision의 것으로 되돌렸습니다.`
+        : `${subject} revision ${rollback.fromRevision}에서 revision ${rollback.toRevision}(ReplicaSet ${rollback.replicaSet})의 것으로 되돌렸습니다.`;
     }
   }
 }

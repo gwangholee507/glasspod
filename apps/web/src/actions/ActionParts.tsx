@@ -6,6 +6,8 @@ import { overviewLink, podLink } from "../shell/shellContext.js";
 import {
   HexagonIcon,
   IsolateIcon,
+  RestartAllIcon,
+  RollbackIcon,
   RotateIcon,
   ScaleIcon,
   TrashIcon,
@@ -39,10 +41,14 @@ export function ActionIcon({
       return <TrashIcon className={className ?? "size-4"} />;
     case "scale-deployment":
       return <ScaleIcon className={className ?? "size-4"} />;
+    case "restart-deployment":
+      return <RestartAllIcon className={className ?? "size-4"} />;
+    case "rollback-deployment":
+      return <RollbackIcon className={className ?? "size-4"} />;
   }
 }
 
-// 조치 기록·타임라인의 대상 칸입니다. Pod는 상세로, Deployment(스케일 조정)는 육각형 아이콘과 함께
+// 조치 기록·타임라인의 대상 칸입니다. Pod는 상세로, Deployment는 육각형 아이콘과 함께
 // 한눈에 보기로 잇습니다(docs/guides/T24.md 결정 14). namespace는 목록에서 고른 namespace입니다.
 export function ActionTargetLink({
   item,
@@ -109,7 +115,7 @@ export interface ImpactExtra {
   note: string;
 }
 
-// 영향 칸의 Pod 줄입니다. 재시작·트래픽에서 빼기·스케일 조정 서랍이 함께 씁니다.
+// 영향 칸의 Pod 줄입니다. 재시작·트래픽에서 빼기·Deployment 조치의 서랍이 함께 씁니다.
 export function ImpactRows({
   rows,
   extra,

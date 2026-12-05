@@ -10,6 +10,7 @@ import type {
 } from "./store/store.js";
 import {
   MAX_SERIES_SIBLINGS,
+  deploymentItem,
   listMetrics,
   metricSeriesBody,
   metricValues,
@@ -312,6 +313,39 @@ describe("podItem", () => {
     expect(
       podItem(entry(), summary(), undefined, STEADY, FRESH_MS, []),
     ).not.toHaveProperty("outliers");
+  });
+});
+
+describe("deploymentItem", () => {
+  const summary = {
+    namespace: "shop",
+    name: "orders",
+    uid: "d",
+    desired: 2,
+    ready: 2,
+    available: 2,
+  };
+
+  it("keeps rollout flags and the two newest revisions", () => {
+    expect(deploymentItem(summary)).toEqual(summary);
+    expect(deploymentItem(summary, undefined, [7])).toEqual({
+      ...summary,
+      revision: 7,
+    });
+    expect(
+      deploymentItem(
+        { ...summary, paused: true, rolling: true, recreate: true },
+        undefined,
+        [7, 6, 5],
+      ),
+    ).toEqual({
+      ...summary,
+      paused: true,
+      rolling: true,
+      recreate: true,
+      revision: 7,
+      previousRevision: 6,
+    });
   });
 });
 

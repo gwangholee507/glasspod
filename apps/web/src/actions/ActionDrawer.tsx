@@ -1,6 +1,7 @@
 // 조치 확인 서랍의 틀입니다(design.md 5.3 '조치 버튼', Figma 확정-3, docs/guides/T21.md 결정 15, 16).
 // 대상 카드, '실행하면', 영향, 경고, 안내, 실행 버튼은 모든 조치가 같고, 내용은 조치마다 넘깁니다.
-// 대상은 Pod 또는 Deployment(스케일 조정)이고, 스케일 조정은 입력 칸(input)을 더 넘깁니다(docs/guides/T24.md 결정 17).
+// 대상은 Pod 또는 Deployment이고, '실행하면' 앞의 칸(input)은 스케일 조정의 replica 수(docs/guides/T24.md 결정 17)와
+// 롤백의 '바뀌는 것'(docs/guides/T29.md 결정 19)이 씁니다.
 import type { ActionItem, ActionTarget, PodStatus } from "@glasspod/protocol";
 import { useEffect, useId, useRef } from "react";
 import type { ReactNode } from "react";
@@ -31,7 +32,7 @@ export interface ActionDrawerProps {
   isolated?: boolean;
   // 대상 카드 아랫줄입니다(namespace · Deployment 등).
   facts: readonly string[];
-  // '실행하면' 앞의 입력 칸입니다(스케일 조정의 replica 수).
+  // '실행하면' 앞의 칸입니다(스케일 조정의 replica 수, 롤백의 바뀌는 것).
   input?: ReactNode;
   // '실행하면' 단계입니다.
   steps: readonly string[];

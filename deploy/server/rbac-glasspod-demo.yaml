@@ -1,7 +1,8 @@
 # 서버가 glasspod-demo namespace를 볼 수 있게 하는 권한입니다(docs/guides/T16.md).
 # 권한은 이 namespace에 한정된 Role로만 줍니다. ClusterRole은 쓰지 않습니다(design.md 9장).
 # 관찰 권한(watch에 쓰는 list, watch와 get)과 조치 권한입니다. 조치 권한은 그 조치를 만드는 작업에서 더합니다
-# (T21 pods delete, T23 pods patch·services get/list, T24 deployments/scale get/patch·HPA get/list/watch). 서버가 조치하는 namespace는 server.yaml의
+# (T21 pods delete, T23 pods patch·services get/list, T24 deployments/scale get/patch·HPA get/list/watch,
+# T29 deployments patch). 서버가 조치하는 namespace는 server.yaml의
 # GLASSPOD_ACTION_NAMESPACES로도 한 번 더 막습니다(docs/guides/T21.md 결정 2, 13).
 #
 # Role과 RoleBinding은 glasspod-demo에 만들어지므로 deploy/demo/를 먼저 apply해야 합니다.
@@ -34,6 +35,12 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments/scale"]
     verbs: ["get", "patch"]
+  # 전체 재시작과 롤백입니다(docs/guides/T29.md 결정 3, 6, 7). Deployment 본체를 patch하는 권한이라
+  # scale 하위 자원과 달리 이미지·명령·환경변수까지 바꿀 수 있습니다. 서버는 두 조치의 정해진 patch만 보냅니다.
+  # 롤백이 읽는 ReplicaSet의 list는 위의 관찰 권한을 씁니다.
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["patch"]
   # 스케일 조정의 HPA 경고에 쓰는 watch입니다(docs/guides/T24.md 결정 9, 11). 읽기만 합니다.
   - apiGroups: ["autoscaling"]
     resources: ["horizontalpodautoscalers"]

@@ -1,8 +1,10 @@
 // 오른쪽 자리, Pod를 고르기 전입니다: Deployment별 요약과 최근 30분 판단 변화(design.md 5.3, docs/guides/T18.md 결정 17, 18).
 // 타임라인에는 조치와 자동 규칙 기록도 섞습니다(docs/guides/T21.md 결정 21, T28 결정 2).
-// Deployment 카드의 '스케일 조정'은 오른쪽 서랍을 엽니다(docs/guides/T24.md 결정 1, 12).
+// Deployment 카드의 '스케일 조정'·'전체 재시작'·'롤백'은 오른쪽 서랍을 엽니다(docs/guides/T24.md 결정 1, 12, T29 결정 18).
 import type {
   ActionItem,
+  DeploymentItem,
+  PodItem,
   PodRef,
   PodStatusChange,
   RuleFiring,
@@ -14,7 +16,13 @@ import type { ApiResult } from "../api/client.js";
 import { getStatusChanges } from "../api/pods.js";
 import { useActionHistory } from "../api/useActionHistory.js";
 import { useRuleHistory } from "../api/useRuleHistory.js";
-import { ActionTargetLink, ResultBadge } from "../actions/ActionParts.js";
+import {
+  ActionIcon,
+  ActionTargetLink,
+  ResultBadge,
+} from "../actions/ActionParts.js";
+import { RestartAllDrawer } from "../actions/RestartAllDrawer.js";
+import { RollbackDrawer } from "../actions/RollbackDrawer.js";
 import { ScaleDrawer } from "../actions/ScaleDrawer.js";
 import {
   FiringTargetLink,
@@ -22,12 +30,7 @@ import {
   OutcomeBadge,
 } from "../rules/RuleParts.js";
 import { podLink, useShell } from "../shell/shellContext.js";
-import {
-  ChevronRightIcon,
-  ClockIcon,
-  HexagonIcon,
-  ScaleIcon,
-} from "../ui/icons.js";
+import { ChevronRightIcon, ClockIcon, HexagonIcon } from "../ui/icons.js";
 import {
   IsolatedBadge,
   StatusBadge,
@@ -44,6 +47,7 @@ import {
   isIsolation,
   scaleBlockReason,
 } from "../view/actionText.js";
+import type { DeploymentActionKind } from "../view/actionText.js";
 import { changeSentence, formatClock, statusTone } from "../view/podText.js";
 import {
   firingConditionsText,
@@ -56,6 +60,20 @@ import {
   summarizeDeployments,
 } from "../view/podView.js";
 import type { DeploymentSummary } from "../view/podView.js";
+import {
+  restartAllBlockReason,
+  rollbackBlockReason,
+} from "../view/rolloutText.js";
+
+// 카드의 주의 색 칩입니다.
+const WARNING_CHIP =
+  "rounded-full bg-warning-wash px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-warning-ink ring-1 ring-warning-line ring-inset";
+
+// Deployment 조치의 서랍을 연 대상입니다.
+interface OpenedDrawer {
+  action: DeploymentActionKind;
+  target: PodRef;
+}
 
 interface Fetched {
   namespace: string | undefined;
@@ -73,9 +91,8 @@ export function OverviewPage() {
   );
   const rules = useRuleHistory(namespace, stream.opens, stream.state);
 
-  // 스케일 서랍을 연 Deployment입니다.
-  const [scaling, setScaling] = useState<PodRef | undefined>(undefined);
-  const closeScale = useCallback(() => setScaling(undefined), []);
+  const [drawer, setDrawer] = useState<OpenedDrawer | undefined>(undefined);
+  const closeDrawer = useCallback(() => setDrawer(undefined), []);
 
   const showNamespace =
     namespace === undefined &&
@@ -120,7 +137,7 @@ export function OverviewPage() {
               summary={summary}
               showNamespace={showNamespace}
               actionNamespaces={list.actionNamespaces}
-              onScale={setScaling}
+              onOpen={setDrawer}
             />
           ))}
         </div>
@@ -190,17 +207,21 @@ export function OverviewPage() {
         )}
       </section>
 
-      {scaling !== undefined && (
-        <ScaleDrawer
-          key={JSON.stringify([scaling.namespace, scaling.name])}
-          target={scaling}
+      {drawer !== undefined && (
+        <DeploymentDrawer
+          key={JSON.stringify([
+            drawer.action,
+            drawer.target.namespace,
+            drawer.target.name,
+          ])}
+          opened={drawer}
           deployment={list?.deployments.find(
             (item) =>
-              item.namespace === scaling.namespace &&
-              item.name === scaling.name,
+              item.namespace === drawer.target.namespace &&
+              item.name === drawer.target.name,
           )}
           pods={list?.pods ?? []}
-          onClose={closeScale}
+          onClose={closeDrawer}
         />
       )}
     </div>
@@ -235,16 +256,35 @@ function DeploymentCard({
   summary,
   showNamespace,
   actionNamespaces,
-  onScale,
+  onOpen,
 }: {
   summary: DeploymentSummary;
   showNamespace: boolean;
   actionNamespaces: readonly string[];
-  onScale: (deployment: PodRef) => void;
+  onOpen: (drawer: OpenedDrawer) => void;
 }) {
   const kube = summary.kube;
-  const blocked =
-    kube === undefined ? undefined : scaleBlockReason(kube, actionNamespaces);
+  // Deployment 조치의 버튼은 카드에만 둡니다(T24 결정 1, T29 결정 18). 스케일 조정은 HPA가 있으면 title에 경고를 씁니다.
+  const buttons =
+    kube === undefined
+      ? []
+      : [
+          {
+            action: "scale-deployment" as const,
+            blocked: scaleBlockReason(kube, actionNamespaces),
+            note: kube.hpa === undefined ? undefined : hpaNote(kube.hpa),
+          },
+          {
+            action: "restart-deployment" as const,
+            blocked: restartAllBlockReason(kube, actionNamespaces),
+            note: undefined,
+          },
+          {
+            action: "rollback-deployment" as const,
+            blocked: rollbackBlockReason(kube, actionNamespaces),
+            note: undefined,
+          },
+        ];
   return (
     <article className="rounded-xl border border-line bg-white px-5 py-4">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
@@ -258,29 +298,18 @@ function DeploymentCard({
               쿠버네티스 {kube.ready}/{kube.desired} Ready
             </span>
             {kube.hpa !== undefined && (
-              <span
-                title={hpaNote(kube.hpa)}
-                className="rounded-full bg-warning-wash px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-warning-ink ring-1 ring-warning-line ring-inset"
-              >
+              <span title={hpaNote(kube.hpa)} className={WARNING_CHIP}>
                 {hpaRange(kube.hpa)}
               </span>
             )}
-            {/* 스케일 조정은 Deployment 카드에만 둡니다(T24 결정 1). HPA가 있으면 title에 경고를 씁니다. */}
-            <button
-              type="button"
-              disabled={blocked !== undefined}
-              title={
-                blocked ??
-                (kube.hpa === undefined ? undefined : hpaNote(kube.hpa))
-              }
-              onClick={() =>
-                onScale({ namespace: kube.namespace, name: kube.name })
-              }
-              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-1 text-[13px] font-medium whitespace-nowrap text-deep-teal hover:bg-mist disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              <ScaleIcon className="size-4" />
-              스케일 조정
-            </button>
+            {/* 일시 중지한 배포는 진행하지 않으므로 '롤아웃 중'을 함께 보이지 않습니다. */}
+            {kube.paused ? (
+              <span className="rounded-full bg-neutral-wash px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-slate-600 ring-1 ring-line ring-inset">
+                일시 중지
+              </span>
+            ) : (
+              kube.rolling && <span className={WARNING_CHIP}>롤아웃 중</span>
+            )}
           </div>
         )}
       </div>
@@ -308,8 +337,50 @@ function DeploymentCard({
               .map((count) => `${count.label} ${count.count}`)
               .join(" · ")}
       </p>
+      {kube !== undefined && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {buttons.map(({ action, blocked, note }) => (
+            <button
+              key={action}
+              type="button"
+              disabled={blocked !== undefined}
+              title={blocked ?? note}
+              onClick={() =>
+                onOpen({
+                  action,
+                  target: { namespace: kube.namespace, name: kube.name },
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-1 text-[13px] font-medium whitespace-nowrap text-deep-teal hover:bg-mist disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <ActionIcon action={action} />
+              {ACTION_LABEL[action]}
+            </button>
+          ))}
+        </div>
+      )}
     </article>
   );
+}
+
+// Deployment 조치의 서랍입니다. target은 서랍을 연 동안 같은 객체입니다(롤백 미리 보기를 한 번만 묻습니다).
+function DeploymentDrawer({
+  opened,
+  ...props
+}: {
+  opened: OpenedDrawer;
+  deployment: DeploymentItem | undefined;
+  pods: readonly PodItem[];
+  onClose: () => void;
+}) {
+  switch (opened.action) {
+    case "scale-deployment":
+      return <ScaleDrawer target={opened.target} {...props} />;
+    case "restart-deployment":
+      return <RestartAllDrawer target={opened.target} {...props} />;
+    case "rollback-deployment":
+      return <RollbackDrawer target={opened.target} {...props} />;
+  }
 }
 
 function TimelineRow({

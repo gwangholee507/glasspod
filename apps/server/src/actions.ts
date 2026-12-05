@@ -2,7 +2,8 @@
 // 형식이 맞는 요청은 결과와 상관없이 저장소에 남기고, 다음 판단 주기의 SSE로 화면에 알립니다(결정 6, 12).
 // 조치를 더할 때는 ACTION_KINDS·TARGET_KIND와 execute의 분기, kube-actions.ts의 호출을 더합니다.
 // 트래픽에서 빼기(isolate-pod)와 격리된 Pod 삭제(delete-pod)는 docs/guides/T23.md,
-// Deployment가 대상인 스케일 조정(scale-deployment)은 docs/guides/T24.md입니다.
+// Deployment가 대상인 스케일 조정(scale-deployment)은 docs/guides/T24.md,
+// 전체 재시작(restart-deployment)과 롤백(rollback-deployment)은 docs/guides/T29.md입니다.
 import { randomUUID } from "node:crypto";
 import { ApiException } from "@kubernetes/client-node";
 import type {
@@ -11,20 +12,27 @@ import type {
   ActionItem,
   ActionKind,
   ActionRequest,
+  ActionRollback,
   ActionScale,
   ActionTarget,
   IsolationPlan,
   PodRef,
   PodStatus,
+  RollbackPlan,
 } from "@glasspod/protocol";
 import type { ClusterState, DeploymentSummary, PodSummary } from "./cluster.js";
 import { isNamespaceName } from "./config.js";
 import { isolationPatch, planIsolation } from "./isolation.js";
 import { describeError } from "./kube.js";
-import type { KubeActions, KubeReplicaSetObject } from "./kube-actions.js";
+import type {
+  KubeActions,
+  KubeDeploymentObject,
+  KubeReplicaSetObject,
+} from "./kube-actions.js";
 import { KUBE_ACTION_TIMEOUT_MS } from "./kube-actions.js";
 import { log } from "./log.js";
 import { podKey, podLabel } from "./pod-key.js";
+import { planRollback, restartPatch } from "./rollout.js";
 import type { Store } from "./store/store.js";
 
 export const ACTION_KINDS = [
@@ -32,6 +40,8 @@ export const ACTION_KINDS = [
   "isolate-pod",
   "delete-pod",
   "scale-deployment",
+  "restart-deployment",
+  "rollback-deployment",
 ] as const satisfies readonly ActionKind[];
 
 // 조치마다 대상 종류입니다(T24 결정 5).
@@ -40,6 +50,8 @@ const TARGET_KIND: Record<ActionKind, ActionTarget["kind"]> = {
   "isolate-pod": "pod",
   "delete-pod": "pod",
   "scale-deployment": "deployment",
+  "restart-deployment": "deployment",
+  "rollback-deployment": "deployment",
 };
 
 // 스케일 조정에서 고를 수 있는 replica 수의 상한입니다(T24 결정 2). 웹(apps/web/src/view/actionText.ts)과 같은 값입니다.
@@ -70,6 +82,12 @@ function isObjectName(value: string): boolean {
   );
 }
 
+function isUid(value: unknown): value is string {
+  return (
+    typeof value === "string" && value !== "" && value.length <= MAX_UID_LENGTH
+  );
+}
+
 function isReplicaCount(value: unknown): value is number {
   return (
     typeof value === "number" &&
@@ -80,12 +98,13 @@ function isReplicaCount(value: unknown): value is number {
 }
 
 // POST /api/actions 본문을 검사합니다(결정 5). 모르는 필드는 무시합니다.
-// replicas는 스케일 조정만 받고(0~20 정수, T24 결정 2) 다른 조치에서는 무시합니다.
+// replicas는 스케일 조정만 받고(0~20 정수, T24 결정 2), expectedReplicaSetUid는 롤백만 받으며(필수, T29 결정 5)
+// 다른 조치에서는 무시합니다.
 export function parseActionRequest(body: unknown): ActionRequestParse {
   if (!isRecord(body)) {
     return { ok: false, detail: "body must be a JSON object" };
   }
-  const { action, target, expectedUid, replicas } = body;
+  const { action, target, expectedUid, replicas, expectedReplicaSetUid } = body;
   if (!isActionKind(action)) {
     return {
       ok: false,
@@ -103,12 +122,26 @@ export function parseActionRequest(body: unknown): ActionRequestParse {
   if (typeof name !== "string" || !isObjectName(name)) {
     return { ok: false, detail: `target.name must be a ${kind} name` };
   }
-  if (
-    typeof expectedUid !== "string" ||
-    expectedUid === "" ||
-    expectedUid.length > MAX_UID_LENGTH
-  ) {
+  if (!isUid(expectedUid)) {
     return { ok: false, detail: `expectedUid must be the ${kind} uid` };
+  }
+  if (action === "rollback-deployment") {
+    if (!isUid(expectedReplicaSetUid)) {
+      return {
+        ok: false,
+        detail:
+          "expectedReplicaSetUid must be the uid of the previous replicaset",
+      };
+    }
+    return {
+      ok: true,
+      request: {
+        action,
+        target: { namespace, name },
+        expectedUid,
+        expectedReplicaSetUid,
+      },
+    };
   }
   if (action === "scale-deployment") {
     if (!isReplicaCount(replicas)) {
@@ -217,6 +250,18 @@ export type PlanOutcome =
   | { ok: true; uid: string; plan: IsolationPlan }
   | { ok: false; failure: Failure };
 
+// 롤백 미리 보기의 결과입니다(T29 결정 15).
+export type RollbackOutcome =
+  | { ok: true; uid: string; plan: RollbackPlan }
+  | { ok: false; failure: Failure };
+
+// 새로 읽은 Deployment와 ReplicaSet으로 세운 롤백 계획입니다. 실행은 operations를 그대로 보냅니다.
+interface FreshRollback {
+  deployment: KubeDeploymentObject;
+  plan: RollbackPlan;
+  operations: object[];
+}
+
 // 새로 읽은 Pod로 세운 계획입니다. 실행은 이 resourceVersion으로 patch합니다.
 interface FreshPlan {
   uid: string;
@@ -227,9 +272,10 @@ interface FreshPlan {
 // execute가 기록에 더하는 것입니다.
 type ExecuteResult = Pick<ActionItem, "isolation">;
 
-// 실행 중에 알게 된 것입니다. 실패해도 기록에 남깁니다(스케일의 from, T24 결정 8).
+// 실행 중에 알게 된 것입니다. 실패해도 기록에 남깁니다(스케일의 from, T24 결정 8. 롤백의 revision, T29 결정 17).
 interface RunContext {
   scale?: ActionScale;
+  rollback?: ActionRollback;
 }
 
 export interface ActionServiceOptions {
@@ -247,6 +293,68 @@ export interface ActionServiceOptions {
   outliersOf?: (pod: PodRef) => readonly string[];
   now?: () => number;
   newId?: () => string;
+}
+
+function changedFailure(detail: string): ActionFailure {
+  return new ActionFailure({ status: 409, error: "target-changed", detail });
+}
+
+// 새로 읽은 Deployment가 화면이 확인한 것이고 배포가 일시 중지되지 않았는지 봅니다(T29 결정 6, 12).
+async function readTarget(
+  kube: KubeActions,
+  deployment: PodRef,
+  expectedUid: string,
+): Promise<KubeDeploymentObject> {
+  const object = await kube.readDeployment(
+    deployment.namespace,
+    deployment.name,
+  );
+  if (object.uid !== expectedUid) {
+    throw changedFailure(`deployment uid is ${object.uid}, not ${expectedUid}`);
+  }
+  if (object.paused) {
+    throw new ActionFailure(pausedFailure(deployment));
+  }
+  return object;
+}
+
+// Deployment 본체 patch가 422면(uid가 다름, test가 맞지 않음, 본문이 틀림) 다시 읽어 가립니다(T29 결정 10).
+// sameSpec이면 spec이 바뀐 것(generation)도 '그사이 바뀜'입니다. 지워졌으면 다시 읽기의 404가 target-not-found가 됩니다.
+async function patchOrExplain(
+  kube: KubeActions,
+  deployment: PodRef,
+  before: KubeDeploymentObject,
+  sameSpec: boolean,
+  patch: () => Promise<void>,
+): Promise<void> {
+  try {
+    await patch();
+  } catch (error) {
+    if (!(error instanceof ApiException && error.code === 422)) {
+      throw error;
+    }
+    const after = await kube.readDeployment(
+      deployment.namespace,
+      deployment.name,
+    );
+    if (
+      after.uid !== before.uid ||
+      (sameSpec && after.generation !== before.generation)
+    ) {
+      throw changedFailure(
+        "deployment changed while the server was patching it",
+      );
+    }
+    throw error;
+  }
+}
+
+function pausedFailure(deployment: PodRef): Failure {
+  return {
+    status: 409,
+    error: "target-paused",
+    detail: `deployment ${podLabel(deployment)} rollout is paused`,
+  };
 }
 
 function isolatedFailure(pod: PodRef): Failure {
@@ -355,6 +463,7 @@ export class ActionService {
       ...(deployment === undefined ? {} : { deployment }),
       ...(failure === undefined ? result : {}),
       ...(context.scale === undefined ? {} : { scale: context.scale }),
+      ...(context.rollback === undefined ? {} : { rollback: context.rollback }),
     };
 
     await this.record(item);
@@ -430,7 +539,8 @@ export class ActionService {
     return undefined;
   }
 
-  // Deployment 조치(스케일 조정)의 검사입니다(T24 결정 6: ①~④, 지워지는 중·격리 검사는 없음).
+  // Deployment 조치의 검사입니다(T24 결정 6: ①~④, 지워지는 중·격리 검사는 없음).
+  // 전체 재시작과 롤백은 배포가 일시 중지되어 있으면 거부합니다(T29 결정 12, 13).
   private checkDeployment(
     request: ActionRequest,
     summary: DeploymentSummary | undefined,
@@ -453,6 +563,9 @@ export class ActionService {
         error: "target-changed",
         detail: `deployment uid is ${summary.uid}, not ${request.expectedUid}`,
       };
+    }
+    if (request.action !== "scale-deployment" && summary.paused) {
+      return pausedFailure(request.target);
     }
     return undefined;
   }
@@ -516,7 +629,116 @@ export class ActionService {
         );
         return {};
       }
+      case "restart-deployment": {
+        const { namespace, name } = request.target;
+        const object = await readTarget(
+          kube,
+          request.target,
+          request.expectedUid,
+        );
+        await patchOrExplain(kube, request.target, object, false, () =>
+          kube.mergePatchDeployment(
+            namespace,
+            name,
+            restartPatch(object.uid, this.now()),
+          ),
+        );
+        return {};
+      }
+      case "rollback-deployment": {
+        const { namespace, name } = request.target;
+        const fresh = await this.freshRollback(
+          kube,
+          request.target,
+          request.expectedUid,
+        );
+        const { plan } = fresh;
+        // 화면에서 본 것으로만 되돌립니다(T29 결정 5).
+        if (plan.replicaSet.uid !== request.expectedReplicaSetUid) {
+          throw changedFailure(
+            `the previous revision is now ${plan.toRevision} (replicaset ${plan.replicaSet.name})`,
+          );
+        }
+        context.rollback = {
+          fromRevision: plan.fromRevision,
+          toRevision: plan.toRevision,
+          replicaSet: plan.replicaSet.name,
+        };
+        await patchOrExplain(kube, request.target, fresh.deployment, true, () =>
+          kube.jsonPatchDeployment(namespace, name, fresh.operations),
+        );
+        return {};
+      }
     }
+  }
+
+  // 롤백 미리 보기입니다(T29 결정 15). 실행처럼 검사하되 기록하지 않습니다.
+  async previewRollback(deployment: PodRef): Promise<RollbackOutcome> {
+    const summary = this.options.cluster.deployments.get(
+      deployment.namespace,
+      deployment.name,
+    );
+    const failure = this.checkDeployment(
+      {
+        action: "rollback-deployment",
+        target: deployment,
+        expectedUid: summary?.uid ?? "",
+      },
+      summary,
+    );
+    if (failure !== undefined) {
+      return { ok: false, failure };
+    }
+    const kube = this.options.kube;
+    if (kube === undefined) {
+      return {
+        ok: false,
+        failure: {
+          status: 503,
+          error: "kube-unavailable",
+          detail: "the server is not connected to kubernetes",
+        },
+      };
+    }
+    try {
+      const fresh = await this.freshRollback(kube, deployment, undefined);
+      return { ok: true, uid: fresh.deployment.uid, plan: fresh.plan };
+    } catch (error) {
+      return { ok: false, failure: failureOf(error) };
+    }
+  }
+
+  // Deployment와 그 namespace의 ReplicaSet을 새로 읽어 롤백 계획을 세웁니다(T29 결정 7, 8).
+  private async freshRollback(
+    kube: KubeActions,
+    deployment: PodRef,
+    expectedUid: string | undefined,
+  ): Promise<FreshRollback> {
+    const object = await kube.readDeployment(
+      deployment.namespace,
+      deployment.name,
+    );
+    if (expectedUid !== undefined && object.uid !== expectedUid) {
+      throw changedFailure(
+        `deployment uid is ${object.uid}, not ${expectedUid}`,
+      );
+    }
+    const planned = planRollback(
+      object,
+      await kube.listReplicaSets(deployment.namespace),
+    );
+    if (!planned.ok) {
+      throw new ActionFailure({
+        status: 409,
+        error: planned.error,
+        detail: planned.detail,
+      });
+    }
+    return {
+      deployment: object,
+      plan: planned.plan,
+      operations: planned.operations,
+    };
   }
 
   // 트래픽에서 빼기 미리 보기입니다(T23 결정 10). 실행처럼 검사하되 기록하지 않습니다.
@@ -655,6 +877,12 @@ export class ActionService {
           ? undefined
           : `${item.scale.from ?? ""}->${item.scale.to}`,
       hpa: item.scale?.hpa,
+      // 롤백입니다(T29 결정 17).
+      revision:
+        item.rollback === undefined
+          ? undefined
+          : `${item.rollback.fromRevision}->${item.rollback.toRevision}`,
+      replicaSet: item.rollback?.replicaSet,
       detail: item.detail,
     };
     if (item.result === "succeeded") {
