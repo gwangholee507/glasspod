@@ -173,6 +173,7 @@ const server = createServer(
     actions,
     rules,
     metricsIntervalMs: config.metricsIntervalMs,
+    allowedHosts: config.allowedHosts,
     ...(web === undefined ? {} : { web }),
   }),
 );
@@ -221,6 +222,8 @@ server.listen(config.port, () => {
     rulesFile: config.rulesFile ?? "none",
     // 웹 화면을 제공하는 폴더입니다. none이면 API만 받습니다(docs/guides/T20.md 결정 10).
     webDir: web?.dir ?? "none",
+    // localhost와 IP 주소 말고 Host 헤더로 받는 이름입니다(docs/guides/T37.md 결정 8). none이면 더한 이름이 없습니다.
+    allowedHosts: config.allowedHosts.join(",") || "none",
   });
   rulesSource.start();
   // 서버 시작을 기다리게 하지 않습니다. 클러스터에 닿지 않으면 watch가 스스로 다시 시도합니다.

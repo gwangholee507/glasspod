@@ -61,6 +61,11 @@ spec:
             # 지우면 규칙이 꺼집니다.
             - name: GLASSPOD_RULES_FILE
               value: /etc/glasspod/rules/rules.yaml
+            # HTTP 요청의 Host 헤더 검사입니다(docs/guides/T37.md). localhost와 IP 주소는 늘 받고, /health와 SDK의 /agent는 보지 않습니다.
+            # Ingress 호스트나 Service 이름(glasspod-server.glasspod.svc.cluster.local)으로 화면을 열려면 그 이름을 쉼표로 적습니다
+            # (포트·스킴·와일드카드 없이). kubectl port-forward로 여는 지금은 필요 없습니다.
+            # - name: GLASSPOD_ALLOWED_HOSTS
+            #   value: glasspod.example.com
           volumeMounts:
             # 폴더째 붙입니다. subPath로 파일 하나만 붙이면 ConfigMap을 바꿔도 파일이 바뀌지 않습니다.
             - name: rules

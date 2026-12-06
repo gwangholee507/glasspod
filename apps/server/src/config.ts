@@ -1,4 +1,5 @@
 // 서버 설정입니다. 환경에 따라 달라지는 값은 환경변수로 받고, 없으면 design.md의 값을 씁니다.
+import { isHostName } from "./host-check.js";
 import { AGENT_VERIFY_MODES } from "./identity.js";
 import type { AgentVerifyMode } from "./identity.js";
 import { STORE_KINDS } from "./store/store.js";
@@ -28,6 +29,8 @@ export interface ServerConfig {
   // 웹 화면 빌드 결과(apps/web/dist)가 있는 폴더입니다. 없으면 웹 화면을 제공하지 않고 API만 받습니다(docs/guides/T20.md 결정 1).
   // 폴더인지는 시작할 때 web.ts의 loadWebFiles가 확인합니다. 서버 이미지는 /app/apps/web/dist를 줍니다.
   webDir: string | undefined;
+  // localhost와 IP 주소 말고 Host 헤더로 받을 호스트 이름입니다(소문자, 포트 없음). 없으면 더한 이름이 없습니다(docs/guides/T37.md 결정 8).
+  allowedHosts: string[];
 }
 
 // 쿠버네티스 namespace 이름 규칙(DNS-1123 label)입니다.
@@ -86,6 +89,28 @@ function readNamespaces(env: Env, name: string, fallback: string): string[] {
     }
   }
   return namespaces;
+}
+
+// 쉼표로 나눈 호스트 이름 목록을 읽습니다. 소문자로 바꾸고, 포트·스킴·와일드카드가 있거나 빈 항목이 있으면 시작하지 않습니다.
+function readAllowedHosts(env: Env): string[] {
+  const name = "GLASSPOD_ALLOWED_HOSTS";
+  const raw = readOptionalText(env, name);
+  if (raw === undefined) {
+    return [];
+  }
+  const hosts: string[] = [];
+  for (const part of raw.split(",")) {
+    const host = part.trim().toLowerCase();
+    if (!isHostName(host)) {
+      throw new Error(
+        `${name} must be a comma-separated list of host names without port, scheme or wildcard (got "${raw}")`,
+      );
+    }
+    if (!hosts.includes(host)) {
+      hosts.push(host);
+    }
+  }
+  return hosts;
 }
 
 // 값이 없거나 공백뿐이면 undefined입니다.
@@ -171,5 +196,6 @@ export function loadConfig(env: Env): ServerConfig {
     store: readOptionalChoice(env, "GLASSPOD_STORE", STORE_KINDS) ?? "memory",
     rulesFile: readOptionalText(env, "GLASSPOD_RULES_FILE"),
     webDir: readOptionalText(env, "GLASSPOD_WEB_DIR"),
+    allowedHosts: readAllowedHosts(env),
   };
 }

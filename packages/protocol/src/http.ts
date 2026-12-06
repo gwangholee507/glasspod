@@ -15,13 +15,15 @@ export interface ApiErrorBody {
 
 // 조회 API(docs/guides/T14.md 결정 6)의 오류 코드입니다.
 // pod-not-found: 판단이 없는 Pod, invalid-query: 잘못된 쿼리(namespace), not-found: 없는 /api 경로,
-// too-many-streams: SSE 연결 상한, internal-error: 서버 예외
+// too-many-streams: SSE 연결 상한, internal-error: 서버 예외,
+// host-not-allowed: Host 헤더가 허용 목록에 없음(403, /health와 /agent 빼고 모든 HTTP 요청, docs/guides/T37.md)
 export type QueryErrorCode =
   | "pod-not-found"
   | "invalid-query"
   | "not-found"
   | "too-many-streams"
-  | "internal-error";
+  | "internal-error"
+  | "host-not-allowed";
 
 // GET /api/pods/:namespace/:name/snapshot 의 오류 코드입니다(docs/guides/T09.md 'HTTP 상태 코드').
 // pod-not-found는 SDK 연결도 판단도 없는 Pod입니다(T14). 판단이 있으면 not-connected입니다.

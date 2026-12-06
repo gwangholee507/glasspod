@@ -21,6 +21,7 @@ import type { ActionService } from "./actions.js";
 import type { AgentRegistry } from "./agents.js";
 import { rulesIn } from "./feed.js";
 import type { PodFeed } from "./feed.js";
+import { hostGuard } from "./host-check.js";
 import { log } from "./log.js";
 import type { AppStates } from "./pods.js";
 import { requestSnapshot } from "./snapshot.js";
@@ -58,6 +59,8 @@ export interface AppDependencies {
   metricsIntervalMs: number;
   // 있으면 웹 화면 빌드 결과도 제공합니다(docs/guides/T20.md). 없으면 API만 받습니다.
   web?: WebFiles;
+  // localhost와 IP 주소 말고 Host 헤더로 받을 호스트 이름입니다(docs/guides/T37.md). 검사는 끌 수 없습니다.
+  allowedHosts?: readonly string[];
   now?: () => number;
 }
 
@@ -72,6 +75,10 @@ export function createApp(deps: AppDependencies): Express {
   app.get("/health", (_request, response) => {
     response.json({ status: "ok" });
   });
+
+  // Host 헤더 검사입니다(docs/guides/T37.md 결정 4, 5). /health(kubelet probe는 Host에 Pod IP를 넣음) 뒤, 나머지 모든 HTTP 경로
+  // (/api, SSE, 조치, 웹 화면 파일, 없는 경로) 앞입니다. /agent는 ws가 업그레이드로 먼저 받아 이 앱을 지나지 않습니다.
+  app.use(hostGuard(deps.allowedHosts));
 
   // 조회 API의 응답은 캐시하지 않습니다(결정 5).
   app.use("/api", (_request, response, next) => {

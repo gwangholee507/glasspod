@@ -44,6 +44,7 @@ Glasspod는 앱 안에 넣은 SDK로 앱 수준의 상태를 보고, 원인을 �
 - **수동 조치**: Pod 재시작, 트래픽에서 빼기(격리), 스케일 조정, Deployment 전체 재시작, 바로 이전 버전으로 롤백. 실행 전에 일어날 일과 경고를 보여 주고, 모든 조치를 성공 · 실패와 함께 기록합니다.
 - **자동 규칙**: YAML로 적은 규칙(판단, 다른 Pod보다 높은 값, 지표 임계 + 지속 시간)이 맞으면 재시작 · 트래픽에서 빼기 · 스케일을 합니다. 처음에는 '알림만'으로 실행했을 것만 남기고, 판단이 맞는 것을 본 뒤 '자동'으로 바꿉니다. 모든 Pod가 함께 아플 때 한꺼번에 재시작하지 않도록 건강한 Pod 수, 격리 수, HPA, 쉬는 시간, 시간당 횟수를 지킵니다.
 - **SDK 신원 확인**: 클러스터 안 서버는 SDK가 말한 Pod의 IP와 실제 접속 IP가 같을 때만 연결을 받습니다. 다른 Pod인 척 가짜 값을 넣어 판단과 자동 규칙을 움직이지 못합니다.
+- **DNS rebinding 막기**: 서버가 `Host` 헤더가 `localhost`, IP 주소, 설정으로 더한 이름이 아닌 요청을 거절합니다. 같은 컴퓨터의 다른 사이트가 `localhost:8080`을 가리키게 만들어 조치 API를 부르지 못합니다.
 - **최소 권한**: 쿠버네티스 권한은 서버만 가지며, 감시 대상 namespace로 한정한 Role을 씁니다. 브라우저는 쿠버네티스를 직접 부르지 않습니다.
 - **고장 데모 앱**: 일부러 느려지거나, 막히거나, 예외를 쏟거나, 죽거나, 메모리가 늘어나는 주문 앱으로 기능을 직접 확인할 수 있습니다.
 
@@ -165,6 +166,7 @@ env:
 | `GLASSPOD_STORE` | `memory` | 기록 저장소 (지금은 `memory`만) |
 | `GLASSPOD_RULES_FILE` | 없음 (자동 규칙 꺼짐) | 자동 규칙 YAML 파일. 클러스터에서는 ConfigMap `glasspod-rules`([deploy/server/rules.yaml](deploy/server/rules.yaml))를 붙인 파일이고 5초마다 다시 읽음 |
 | `GLASSPOD_WEB_DIR` | 없음 (화면 없이 API만) | 서버가 함께 제공할 웹 화면 빌드 결과 폴더(`apps/web/dist`). 폴더가 아니거나 `index.html`이 없으면 시작하지 않음. 서버 이미지는 `/app/apps/web/dist`를 줌 |
+| `GLASSPOD_ALLOWED_HOSTS` | 없음 | `localhost`와 IP 주소 말고 HTTP 요청의 `Host` 헤더로 받을 이름(쉼표로 여러 개, 소문자, 포트·스킴·와일드카드 없음). Ingress나 Service 이름으로 화면을 열 때 더함. `/health`와 SDK의 `/agent`는 보지 않음 |
 
 웹 개발 서버는 `/api` 요청을 `GLASSPOD_WEB_PROXY_TARGET`(기본 `http://localhost:8080`)으로 넘깁니다.
 
@@ -207,6 +209,7 @@ npm run generate      # 프로토콜 스키마에서 타입 다시 만들기
 - [x] 자동 규칙(알림만 → 자동)
 - [x] SDK 신원 확인(접속 IP와 Pod IP 대조)
 - [x] 전체 재시작과 롤백(바로 이전 revision)
+- [x] Host 헤더 검사(DNS rebinding 막기)
 - [ ] Spring Boot SDK, PostgreSQL 저장소
 
 지표 장기 저장과 추세 분석(Prometheus의 영역), 로그 수집, 앱 상태를 원격으로 바꾸는 제어는 하지 않습니다.
