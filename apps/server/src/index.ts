@@ -15,8 +15,9 @@ import { OutlierMonitor } from "./outliers.js";
 import { ClusterState } from "./cluster.js";
 import { loadConfig } from "./config.js";
 import type { ServerConfig } from "./config.js";
-import { checkPodIdentity, chooseAgentVerify } from "./identity.js";
-import type { AgentVerifyMode } from "./identity.js";
+import { chooseAgentVerify, podIpVerifier, tokenVerifier } from "./identity.js";
+import type { AgentVerifier, AgentVerifyMode } from "./identity.js";
+import { createTokenReviewer } from "./token-review.js";
 import { chooseKubeSource, loadKubeConfig } from "./kube.js";
 import { createKubeActions } from "./kube-actions.js";
 import type { KubeConnection, KubeSource } from "./kube.js";
@@ -45,6 +46,7 @@ let config: ServerConfig;
 let kubeSource: KubeSource;
 let kube: KubeConnection | undefined;
 // SDK 신원 확인 방식입니다. 클러스터 안에서는 기본으로 접속 IP를 Pod IP와 대조합니다(docs/guides/T25.md).
+// token이면 hello에 실린 ServiceAccount 토큰을 TokenReview로 검증합니다(docs/guides/T30.md).
 let agentVerify: AgentVerifyMode;
 // 웹 화면 빌드 결과입니다. GLASSPOD_WEB_DIR가 없으면 화면 없이 API만 받습니다(docs/guides/T20.md 결정 1).
 let web: WebFiles | undefined;
@@ -61,6 +63,27 @@ try {
     detail: error instanceof Error ? error.message : String(error),
   });
   process.exit(1);
+}
+
+// 신원 확인기를 만듭니다. off면 없습니다(hello의 Pod 이름을 그대로 믿음).
+// cluster는 아래에서 만들고, 이 함수는 그 뒤에 부릅니다.
+function createAgentVerifier(): AgentVerifier | undefined {
+  switch (agentVerify) {
+    case "pod-ip":
+      return podIpVerifier(cluster, config.namespaces);
+    case "token":
+      // chooseAgentVerify가 쿠버네티스 연결 없는 token을 막으므로 kube가 있습니다.
+      if (kube === undefined) {
+        throw new Error("token verification needs a kubernetes connection");
+      }
+      return tokenVerifier({
+        review: createTokenReviewer(kube, { audience: config.tokenAudience }),
+        cluster,
+        namespaces: config.namespaces,
+      });
+    case "off":
+      return undefined;
+  }
 }
 
 function createStore(kind: StoreKind): Store {
@@ -182,9 +205,7 @@ const agentServer = attachAgentServer(
   config,
   agents,
   apps,
-  agentVerify === "pod-ip"
-    ? (pod, remote) => checkPodIdentity(pod, remote, cluster, config.namespaces)
-    : undefined,
+  createAgentVerifier(),
 );
 const pruneTimer = setInterval(() => void apps.prune(), PRUNE_INTERVAL_MS);
 const statsTimer = setInterval(() => void apps.logStats(), STATS_INTERVAL_MS);
@@ -219,6 +240,8 @@ server.listen(config.port, () => {
     actionNamespaces: config.actionNamespaces.join(",") || "none",
     // SDK 신원 확인입니다. off면 hello의 Pod 이름을 그대로 믿습니다(docs/guides/T25.md 결정 2).
     agentVerify,
+    // 토큰으로 확인할 때 받는 audience입니다(docs/guides/T30.md 결정 8).
+    tokenAudience: agentVerify === "token" ? config.tokenAudience : undefined,
     rulesFile: config.rulesFile ?? "none",
     // 웹 화면을 제공하는 폴더입니다. none이면 API만 받습니다(docs/guides/T20.md 결정 10).
     webDir: web?.dir ?? "none",

@@ -58,11 +58,30 @@ describe("loadConfig agent verify", () => {
     expect(loadConfig({ GLASSPOD_AGENT_VERIFY: "pod-ip" }).agentVerify).toBe(
       "pod-ip",
     );
+    expect(loadConfig({ GLASSPOD_AGENT_VERIFY: "token" }).agentVerify).toBe(
+      "token",
+    );
   });
 
   it("refuses another value", () => {
     expect(() => loadConfig({ GLASSPOD_AGENT_VERIFY: "on" })).toThrow(
-      /GLASSPOD_AGENT_VERIFY must be one of: pod-ip, off/,
+      /GLASSPOD_AGENT_VERIFY must be one of: pod-ip, token, off/,
     );
+  });
+
+  it("reads the token audience, glasspod by default", () => {
+    expect(loadConfig({}).tokenAudience).toBe("glasspod");
+    expect(
+      loadConfig({ GLASSPOD_TOKEN_AUDIENCE: " glasspod.example " })
+        .tokenAudience,
+    ).toBe("glasspod.example");
+  });
+
+  it("refuses a token audience with whitespace or too long", () => {
+    for (const value of ["two words", "a".repeat(254)]) {
+      expect(() => loadConfig({ GLASSPOD_TOKEN_AUDIENCE: value })).toThrow(
+        /GLASSPOD_TOKEN_AUDIENCE must be 1 to 253 characters without whitespace/,
+      );
+    }
   });
 });

@@ -58,6 +58,10 @@ export interface HelloMessage {
    * 이 SDK가 응답할 수 있는 요청(request의 action) 목록입니다. 예: snapshot
    */
   capabilities?: string[];
+  /**
+   * 앱 Pod에 붙인 ServiceAccount 토큰(audience를 전용 값으로 정한 projected 토큰)입니다. SDK가 환경변수 GLASSPOD_TOKEN_FILE의 파일에서 읽어 보내고, 서버가 TokenReview로 검증해 pod와 맞는지 봅니다. 서버는 이 값을 로그나 기록에 남기지 않습니다.
+   */
+  token?: string;
 }
 /**
  * Pod를 가리키는 키입니다. SDK는 Downward API로 받은 환경변수에서 읽습니다.

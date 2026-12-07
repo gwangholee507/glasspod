@@ -10,7 +10,12 @@ import { AGENT_PATH, attachAgentServer } from "./agent.js";
 import { AgentRegistry } from "./agents.js";
 import { loadConfig } from "./config.js";
 import { fakeClock } from "./fake-clock.js";
-import type { AgentVerifier, IdentityCheck } from "./identity.js";
+import { awaitIdentity } from "./identity.js";
+import type {
+  AgentVerifier,
+  IdentityCheck,
+  IdentityRequest,
+} from "./identity.js";
 import { AppStates } from "./pods.js";
 import { MemoryStore } from "./store/memory.js";
 
@@ -28,7 +33,9 @@ const hello = JSON.stringify({
 let server: Server;
 let agents: AgentRegistry;
 let apps: AppStates;
+let store: MemoryStore;
 let verdict: IdentityCheck;
+let requests: IdentityRequest[];
 const clients: WebSocket[] = [];
 
 const notYet: IdentityCheck = {
@@ -42,10 +49,19 @@ beforeEach(async () => {
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
   agents = new AgentRegistry();
-  apps = new AppStates(new MemoryStore(), fakeClock(1_000_000));
-  const verify: AgentVerifier = () => verdict;
+  store = new MemoryStore();
+  apps = new AppStates(store, fakeClock(1_000_000));
+  // 판단은 그때그때 verdict를 봅니다. 마지막에 받은 확인 요청은 requests에 남깁니다.
+  requests = [];
+  const verifier: AgentVerifier = {
+    method: "token",
+    verify: (request, done) => {
+      requests.push(request);
+      return awaitIdentity(() => verdict, done);
+    },
+  };
   server = createServer();
-  attachAgentServer(server, loadConfig({}), agents, apps, verify);
+  attachAgentServer(server, loadConfig({}), agents, apps, verifier);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
 });
@@ -59,14 +75,14 @@ afterEach(async () => {
 });
 
 // 연결해 hello를 보냅니다. received는 서버에서 받은 메시지입니다.
-async function connect() {
+async function connect(text = hello) {
   const { port } = server.address() as AddressInfo;
   const client = new WebSocket(`ws://127.0.0.1:${port}${AGENT_PATH}`);
   clients.push(client);
   const received: unknown[] = [];
   client.on("message", (data) => received.push(JSON.parse(String(data))));
   await once(client, "open");
-  client.send(hello);
+  client.send(text);
   return { client, received };
 }
 
@@ -111,5 +127,60 @@ describe("agent identity", () => {
     await new Promise((resolve) => setTimeout(resolve, 250));
     expect(agents.get(pod)).toBeUndefined();
     expect(apps.get(pod)).toBeUndefined();
+  });
+
+  it("hands the token to the verifier but keeps it out of the connection record", async () => {
+    verdict = { verified: true };
+    const text = JSON.stringify({ ...JSON.parse(hello), token: "t.o.k" });
+    const { received } = await connect(text);
+    await vi.waitFor(() => expect(received).toHaveLength(1));
+    expect(requests).toMatchObject([{ pod, token: "t.o.k" }]);
+    expect(JSON.stringify(agents.get(pod)?.hello)).not.toContain("t.o.k");
+    expect(JSON.stringify(apps.get(pod))).not.toContain("t.o.k");
+    // 서버 로그에도 토큰이 없습니다.
+    const logged = [
+      ...vi.mocked(console.log).mock.calls,
+      ...vi.mocked(console.warn).mock.calls,
+    ].flat();
+    expect(JSON.stringify(logged)).not.toContain("t.o.k");
+  });
+
+  it("keeps the token of a second hello out of the records too", async () => {
+    verdict = { verified: true };
+    const withToken = JSON.stringify({
+      ...JSON.parse(hello),
+      seq: 1,
+      token: "t.w.o",
+    });
+    const { client, received } = await connect(
+      JSON.stringify({ ...JSON.parse(hello), token: "o.n.e" }),
+    );
+    await vi.waitFor(() => expect(received).toHaveLength(1));
+    // welcome 뒤에 온 두 번째 hello는 decideHello를 지나지 않습니다. 경고만 남기고 seq만 봅니다.
+    client.send(withToken);
+    await vi.waitFor(() =>
+      expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).toContain(
+        "duplicate hello",
+      ),
+    );
+    const records = await store.podRecords(pod, 0);
+    const everything = JSON.stringify([
+      agents.get(pod)?.hello,
+      apps.get(pod),
+      records,
+      vi.mocked(console.log).mock.calls,
+      vi.mocked(console.warn).mock.calls,
+    ]);
+    expect(everything).not.toContain("t.w.o");
+    expect(everything).not.toContain("o.n.e");
+  });
+
+  it("logs the method that verified the pod", async () => {
+    verdict = { verified: true };
+    const { received } = await connect();
+    await vi.waitFor(() => expect(received).toHaveLength(1));
+    expect(JSON.stringify(vi.mocked(console.log).mock.calls)).toContain(
+      "verified=token",
+    );
   });
 });

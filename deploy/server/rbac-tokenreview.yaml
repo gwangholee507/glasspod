@@ -1,0 +1,31 @@
+# 서버가 SDK의 ServiceAccount 토큰을 검증하는 권한입니다(docs/guides/T30.md 결정 4).
+# TokenReview는 클러스터 범위 자원이라 namespace에 한정된 Role로 줄 수 없고 ClusterRole이 필요합니다.
+# 조치 권한이 아니라 '받은 토큰이 유효한지 묻는' 권한입니다. 자원을 읽거나 바꾸지 못하고 토큰을 만들지도 못합니다.
+# system:auth-delegator는 subjectaccessreviews까지 주므로 쓰지 않고 tokenreviews create 하나만 줍니다.
+# 서버의 GLASSPOD_AGENT_VERIFY가 token일 때만 쓰입니다. pod-ip나 off로 쓰면 이 파일은 필요 없습니다.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: glasspod-tokenreview
+  labels:
+    app: glasspod-server
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: glasspod-tokenreview
+  labels:
+    app: glasspod-server
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: glasspod-tokenreview
+subjects:
+  # deploy/server/server.yaml의 ServiceAccount입니다.
+  - kind: ServiceAccount
+    name: glasspod-server
+    namespace: glasspod

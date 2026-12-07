@@ -21,6 +21,8 @@ export interface ServerConfig {
   kubeContext: string | undefined;
   // SDK 신원 확인 방식입니다. 없으면 쿠버네티스 접속 방식으로 정합니다(identity.ts의 chooseAgentVerify, T25).
   agentVerify: AgentVerifyMode | undefined;
+  // 신원을 토큰으로 확인할 때 받을 토큰의 audience입니다. 앱 Pod의 projected 토큰 audience와 같아야 합니다(docs/guides/T30.md 결정 1, 8).
+  tokenAudience: string;
   // 기록을 둘 저장소입니다(docs/guides/T11.md). 지금은 memory뿐입니다.
   store: StoreKind;
   // 자동 규칙 파일(YAML)의 경로입니다. 없으면 규칙이 꺼져 있습니다(docs/guides/T28.md 결정 1).
@@ -119,6 +121,24 @@ function readOptionalText(env: Env, name: string): string | undefined {
   return value === undefined || value === "" ? undefined : value;
 }
 
+// 토큰 audience의 기본값입니다(docs/guides/T30.md 결정 1).
+export const DEFAULT_TOKEN_AUDIENCE = "glasspod";
+// audience는 공백 없는 글이고 길이는 1~253자입니다.
+const TOKEN_AUDIENCE_PATTERN = /^\S{1,253}$/;
+
+function readTokenAudience(env: Env): string {
+  const value = readOptionalText(env, "GLASSPOD_TOKEN_AUDIENCE");
+  if (value === undefined) {
+    return DEFAULT_TOKEN_AUDIENCE;
+  }
+  if (!TOKEN_AUDIENCE_PATTERN.test(value)) {
+    throw new Error(
+      "GLASSPOD_TOKEN_AUDIENCE must be 1 to 253 characters without whitespace",
+    );
+  }
+  return value;
+}
+
 // 정해진 값 가운데 하나를 읽습니다. 없으면 undefined, 목록에 없는 값이면 시작하지 않습니다.
 function readOptionalChoice<T extends string>(
   env: Env,
@@ -193,6 +213,7 @@ export function loadConfig(env: Env): ServerConfig {
       "GLASSPOD_AGENT_VERIFY",
       AGENT_VERIFY_MODES,
     ),
+    tokenAudience: readTokenAudience(env),
     store: readOptionalChoice(env, "GLASSPOD_STORE", STORE_KINDS) ?? "memory",
     rulesFile: readOptionalText(env, "GLASSPOD_RULES_FILE"),
     webDir: readOptionalText(env, "GLASSPOD_WEB_DIR"),

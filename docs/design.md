@@ -41,7 +41,7 @@ Glasspod는 **컨테이너 안의 앱이 실제로 어떻게 돌고 있는지 �
 4. 수동 조치 3개: Pod 재시작, 트래픽에서 빼기(격리), 스케일 조정
 5. 검증용 데모 앱: 일부러 느려지거나 멈추거나 죽는 앱
 
-확장 기능: 자동 규칙, 전체 재시작, 롤백, ServiceAccount 토큰 검증, Spring Boot SDK. 확장 기능은 핵심 기능보다 먼저 만들지 않습니다. 자동 규칙(T28), 전체 재시작과 롤백(T29)은 만들었습니다.
+확장 기능: 자동 규칙, 전체 재시작, 롤백, ServiceAccount 토큰 검증, Spring Boot SDK. 확장 기능은 핵심 기능보다 먼저 만들지 않습니다. 자동 규칙(T28), 전체 재시작과 롤백(T29), ServiceAccount 토큰 검증(T30)은 만들었습니다.
 
 ## 3. 결정 사항
 
@@ -68,14 +68,14 @@ Glasspod는 **컨테이너 안의 앱이 실제로 어떻게 돌고 있는지 �
 | snapshot | 서버의 HTTP `GET /api/pods/:namespace/:name/snapshot`이 그 Pod의 SDK에 `request`를 보내고 5초까지 기다려 JSON으로 돌려줌(답이 없으면 504). SDK는 `hello`의 `capabilities`에 `snapshot`을 넣고, 상태 값·처리 중인 요청·프로세스 정보로 바로 답함. 연결마다 기다리는 요청 5개까지. 서버는 결과를 보관하지 않음. 자세한 내용은 `docs/guides/T09.md` | 확정 (2026-11-13) |
 | 쿠버네티스 watch | 서버가 `@kubernetes/client-node`의 informer로 namespace마다 Pod, Deployment, ReplicaSet, 클러스터 이벤트, HPA(T24)를 watch하고, 지금 있는 Pod·Deployment·ReplicaSet의 요약(실행 단계, 준비, 재시작 횟수, 마지막 종료 이유, Pod IP 등)을 메모리에 들고 있음. 볼 namespace는 `GLASSPOD_NAMESPACES`(기본 `glasspod-demo`). 클러스터 밖에서는 `GLASSPOD_KUBE_CONTEXT`로 정한 kubeconfig context만 쓰고(current-context는 따라가지 않음), 없으면 클러스터 안 ServiceAccount, 둘 다 없으면 watch를 끔. 클러스터에 닿지 않으면 경고를 남기고 1초부터 30초까지 늘려 가며 다시 시도. 읽기만 함(list, watch). 자세한 내용은 `docs/guides/T12.md` | 확정 (2026-11-14) |
 | 데모 앱 | 주문 앱 흉내(`examples/demo-app`): 주문 조회·접수 API, 큐와 작업자, 가짜 DB. 관리 포트(기본 `127.0.0.1:3001`)의 HTTP API로 느려짐, 이벤트 루프 막힘, 예외 폭주, 크래시, 메모리 증가를 켜고 끔. 고장은 SDK로 알리지 않음. 부하는 같은 워크스페이스의 부하 스크립트로 만듦(요청마다 새 연결). 자세한 내용은 `docs/guides/T10.md` | 확정 (2026-11-13) |
-| 데모 앱 배포 | 다단계 빌드로 JS만 담은 이미지 `glasspod-demo-app:dev`(베이스 `node:22.22.0-bookworm-slim`, digest 고정)를 `npm run demo:image`로 만듦. 매니페스트는 평범한 YAML(`deploy/demo/`): `glasspod-demo` namespace에 데모 앱 Deployment(Pod 3개, readiness probe만, 메모리 한도 256Mi와 힙 한도 512MB로 메모리 증가가 OOMKilled로 끝남)와 Service, 같은 이미지의 부하 Deployment(초당 20건. Pod 3개에 나뉘면 느려짐 때 한 Pod의 큐가 쌓임, 2026-11-26 `docs/guides/T26.md`). `GLASSPOD_SERVER`는 클러스터 안 서버 주소(8장)이고, 노트북에서 띄운 서버에 붙일 때는 `kubectl set env`로 `ws://host.docker.internal:8080/agent`로 잠시 바꿈. 고장 스위치는 `kubectl port-forward`로 씀. 자세한 내용은 `docs/guides/T15.md`. Pod를 지울 때 SIGTERM 전에 5초 기다리는 preStop sleep(8장, `docs/guides/T22.md`) | 확정 (2026-11-14, 2026-11-22 preStop, 2026-11-26 부하) |
-| 서버 배포 | 데모 앱과 같은 다단계 빌드로 이미지 `glasspod-server:dev`(`npm run server:image`)를 만듦. 매니페스트는 평범한 YAML(`deploy/server/`): `glasspod` namespace(Pod Security Standards `restricted` 강제)에 ServiceAccount, Deployment(Pod 1개, `Recreate`, readiness probe만, 읽기 전용 파일 시스템), Service(`glasspod-server:8080`). 권한은 감시 대상 namespace마다 둔 Role과 RoleBinding(`rbac-<namespace>.yaml`)이고 관찰 권한(pods·events·deployments·replicasets의 get·list·watch, T24부터 horizontalpodautoscalers도)에 조치 권한을 그 조치를 만들 때 더함(T21 pods delete, T23 pods patch·services get·list, T24 deployments/scale get·patch, T29 deployments patch). 조치할 namespace는 `GLASSPOD_ACTION_NAMESPACES`로도 정함(3장 '조치 공통'). 노트북에서는 `kubectl port-forward`로 API와 화면에 닿음. 이미지에는 웹 화면 빌드 결과(`apps/web/dist`)도 넣고 `GLASSPOD_WEB_DIR`로 가리킴(아래 '웹 화면 제공과 접속'). 자세한 내용은 `docs/guides/T16.md`, `docs/guides/T20.md` | 확정 (2026-11-14, 웹 화면 2026-12-02) |
+| 데모 앱 배포 | 다단계 빌드로 JS만 담은 이미지 `glasspod-demo-app:dev`(베이스 `node:22.22.0-bookworm-slim`, digest 고정)를 `npm run demo:image`로 만듦. 매니페스트는 평범한 YAML(`deploy/demo/`): `glasspod-demo` namespace에 데모 앱 Deployment(Pod 3개, readiness probe만, 메모리 한도 256Mi와 힙 한도 512MB로 메모리 증가가 OOMKilled로 끝남)와 Service, 같은 이미지의 부하 Deployment(초당 20건. Pod 3개에 나뉘면 느려짐 때 한 Pod의 큐가 쌓임, 2026-11-26 `docs/guides/T26.md`). `GLASSPOD_SERVER`는 클러스터 안 서버 주소(8장)이고, 노트북에서 띄운 서버에 붙일 때는 `kubectl set env`로 `ws://host.docker.internal:8080/agent`로 잠시 바꿈. 고장 스위치는 `kubectl port-forward`로 씀. 자세한 내용은 `docs/guides/T15.md`. Pod를 지울 때 SIGTERM 전에 5초 기다리는 preStop sleep(8장, `docs/guides/T22.md`). T30부터 앱 컨테이너에만 전용 audience(`glasspod`) projected 토큰 볼륨(`/var/run/secrets/glasspod/token`)과 `GLASSPOD_TOKEN_FILE`을 붙이고 기본 ServiceAccount 토큰 자동 마운트는 끔(`automountServiceAccountToken: false`, 9장 'v2 토큰') | 확정 (2026-11-14, 2026-11-22 preStop, 2026-11-26 부하, 2026-12-07 토큰) |
+| 서버 배포 | 데모 앱과 같은 다단계 빌드로 이미지 `glasspod-server:dev`(`npm run server:image`)를 만듦. 매니페스트는 평범한 YAML(`deploy/server/`): `glasspod` namespace(Pod Security Standards `restricted` 강제)에 ServiceAccount, Deployment(Pod 1개, `Recreate`, readiness probe만, 읽기 전용 파일 시스템), Service(`glasspod-server:8080`). 권한은 감시 대상 namespace마다 둔 Role과 RoleBinding(`rbac-<namespace>.yaml`)이고 관찰 권한(pods·events·deployments·replicasets의 get·list·watch, T24부터 horizontalpodautoscalers도)에 조치 권한을 그 조치를 만들 때 더함(T21 pods delete, T23 pods patch·services get·list, T24 deployments/scale get·patch, T29 deployments patch). SDK 토큰 검증(T30)에는 namespace Role로 줄 수 없는 클러스터 범위 ClusterRole `glasspod-tokenreview`(`tokenreviews: create` 하나)와 Binding(`rbac-tokenreview.yaml`)이 따로 있고 `server.yaml`이 `GLASSPOD_AGENT_VERIFY=token`을 씀(5.4, 9장). 조치할 namespace는 `GLASSPOD_ACTION_NAMESPACES`로도 정함(3장 '조치 공통'). 노트북에서는 `kubectl port-forward`로 API와 화면에 닿음. 이미지에는 웹 화면 빌드 결과(`apps/web/dist`)도 넣고 `GLASSPOD_WEB_DIR`로 가리킴(아래 '웹 화면 제공과 접속'). 자세한 내용은 `docs/guides/T16.md`, `docs/guides/T20.md` | 확정 (2026-11-14, 웹 화면 2026-12-02, 토큰 검증 권한 2026-12-07) |
 | SDK 끊김 처리 (Node) | 연결이 없는 동안(첫 연결 전 포함) event를 500개까지 들고 있다가 다시 연결되면 원래 `ts`로, 1분 한도 안에서 보냄. ack는 없고 `seq`는 보낸 순서. 측정은 연결과 상관없이 이어 가고 `welcome` 직후 metrics를 바로 보냄. 서버가 `heartbeat`를 보내고, SDK는 3주기 동안 서버 메시지가 없으면 다시 붙음(7.4). 자세한 내용은 `docs/guides/T08.md` | 확정 (2026-11-12) |
 | 웹 화면 | React + Vite | 확정 (2026-11-05) |
 | 웹 뼈대 | 라우팅은 React Router 7(선언형 모드), 서버 API는 내장 `fetch`를 감싼 클라이언트로 부르고 실패는 서버의 오류 본문 `{ error, detail }` 모양으로 다룸, 스타일은 Tailwind CSS 4(브랜드 색·글꼴은 `@theme` 한곳). 브라우저는 같은 출처의 `/api`만 부르고, 개발 서버(Vite)가 그것을 Glasspod 서버로 넘김(`GLASSPOD_WEB_PROXY_TARGET`). 서버와 웹이 함께 쓰는 HTTP API 본문 타입은 `@glasspod/protocol`의 `http.ts`(손으로 쓴 타입). 자세한 내용은 `docs/guides/T17.md` | 확정 (2026-11-14) |
 | 저장소 구성 | npm workspaces 모노레포, ESM만 사용. 패키지 이름은 `@glasspod/protocol`, `@glasspod/sdk`, `@glasspod/server`, `@glasspod/web`, `@glasspod/demo-app`. 자세한 내용은 `docs/guides/T01.md` | 확정 (2026-11-05) |
 | 1차 범위 | 2장의 핵심 기능. 자동 규칙은 확장 기능 | 확정 (2026-11-05) |
-| SDK 신원 확인 | 서버는 `hello`의 Pod를 쿠버네티스에서 본 IP(`status.podIP`·`podIPs`)와 접속 IP가 같을 때만 받음. 새 Pod는 SDK가 Pod IP보다 먼저 붙어서 `welcome`을 최대 5초 늦춤. 클러스터 안 서버는 기본으로 켜고 밖은 끔(`GLASSPOD_AGENT_VERIFY=pod-ip`·`off`). 확인할 방법이 없으면(감시하지 않는 namespace, Pod 목록을 받지 못함) 거절. 자세한 내용은 9장과 `docs/guides/T25.md` | 확정 (2026-12-03) |
+| SDK 신원 확인 | 서버는 `hello`의 Pod를 쿠버네티스에서 본 IP(`status.podIP`·`podIPs`)와 접속 IP가 같을 때만 받음. 새 Pod는 SDK가 Pod IP보다 먼저 붙어서 `welcome`을 최대 5초 늦춤. 클러스터 안 서버는 기본으로 켜고 밖은 끔(`GLASSPOD_AGENT_VERIFY=pod-ip`·`off`). 확인할 방법이 없으면(감시하지 않는 namespace, Pod 목록을 받지 못함) 거절. 자세한 내용은 9장과 `docs/guides/T25.md`. T30에서 ServiceAccount 토큰 방식을 더함: `GLASSPOD_AGENT_VERIFY=token`이면 SDK가 `hello`에 실은 projected 토큰(audience `glasspod`)을 서버가 TokenReview로 검증해 토큰에 묶인 Pod와 `hello`의 Pod를 맞추고 접속 IP는 보지 않음. 코드 기본값은 그대로(클러스터 안 `pod-ip`)이고 `deploy/server/server.yaml`이 `token`을 씀. 거절 이유 `token-missing`·`token-invalid`·`token-pod-mismatch`. 자세한 내용은 9장과 `docs/guides/T30.md` | 확정 (2026-12-03, 토큰 2026-12-07) |
 | 서버 데이터 보관 | 저장소 어댑터를 두고 운영자가 환경변수 `GLASSPOD_STORE`로 메모리와 DB 중에 고름(기본은 `memory`, 지금 받는 값은 이것뿐). 어댑터 인터페이스는 DB도 붙일 수 있게 비동기로 만듦. 1차 범위는 인터페이스와 메모리 어댑터만: Pod별 최근 30분(서버가 받은 시각 기준), 지워진 Pod의 마지막 요약도 30분 동안 남김, 조치 기록도 저장소에 두되 30분 정리에서 빼고 서버 전체에서 최근 1,000건(T21), Pod에 대한 쿠버네티스 Event도 30분(같은 Event는 횟수만 갱신, Pod당 200개, T19), 서버가 다시 시작되면 사라짐. 메모리 상한은 Pod당 event 500건·지표 2,000건·연결 기록 500건·지표 이름 200개. 상태 판단에 쓰는 지금 상태(연결, instance, 마지막 값, `seq`)는 저장소가 아니라 서버 메모리에 따로 둠(5.2). DB 어댑터는 PostgreSQL(드라이버 `pg`)이고 M1(T26) 뒤의 확장 작업(11장). 자세한 내용은 `docs/guides/T11.md` | 확정 (2026-11-14) |
 | 상태 판단 | 서버가 1초마다 Pod마다 SDK 신호와 쿠버네티스 Pod 상태를 합쳐 9가지 가운데 하나로 판단함(7.5): 종료됨, Pod 이상, 앱 멈춤 의심, 연결 끊김, 재시작, 준비 안 됨, 시작 중, SDK 없음, 정상. 앱 멈춤 의심은 연결이 열렸는데 metrics가 `3 × max(주기, 1초)` 동안 없을 때. 재시작은 30분 동안 남기고, 원인 후보로 쿠버네티스 종료 이유와 직전 instance의 event 5개(error 먼저)를 찾음. 판단이 바뀌면 로그 한 줄. 쿠버네티스에서 지워진 Pod의 SDK 연결이 남아 있으면 서버가 닫음. 지표로 하는 판단(6장 2단계)은 들어 있지 않음. 자세한 내용은 `docs/guides/T13.md` | 확정 (2026-11-14) |
 | 지표 비교 | 서버가 1초마다 같은 namespace·Deployment의 Pod끼리 지표를 비교해 눈에 띄게 높은 Pod를 찾음(7.6). 판단(7.5)과 따로 목록 항목의 `outliers`로 내보내고, 화면은 주의로 '지금 볼 것'에 넣고 지표 칸을 칠함. 비교하는 값은 이벤트 루프 p99, 힙 사용, 요청 p99, 5xx/분, 예외/분, 앱이 등록한 gauge(`app.*`). 다른 Pod 값의 중앙값의 2배 이상이고 최소 차이 이상인 상태가 15초(지표 3주기) 이어지면 켜고 15초 이어서 아니면 끔. 3주기보다 오래된 값은 비교와 목록 지표에서 뺌. 자세한 내용은 `docs/guides/T34.md` | 확정 (2026-11-25) |
@@ -136,7 +136,7 @@ SDK가 앱을 망치면 안 됩니다. 다음을 지킵니다.
 - 두 곳에서 데이터를 받습니다.
   - SDK: 앱 내부 상태
   - Kubernetes API watch: Pod 상태(Running, 재시작 횟수, OOMKilled 같은 종료 이유), Deployment의 replica 수, 클러스터 이벤트
-- SDK 연결은 `hello`의 Pod와 접속 IP가 맞는지 확인한 뒤에 받습니다(9장).
+- SDK 연결은 `hello`의 Pod가 접속 IP 또는 ServiceAccount 토큰과 맞는지 확인한 뒤에 받습니다(9장).
 - Pod(namespace + 이름)를 키로 둘을 합쳐 Pod 하나의 그림을 만듭니다. 예: "Pod A: Running, 재시작 3회, 큐 길이 1,200, 마지막 예외는 DB timeout"
 - 클러스터 안에 Deployment로 띄우고, 자기 ServiceAccount로 API를 호출합니다. 권한은 RBAC로 필요한 만큼만 줍니다(5.4).
 - 볼 namespace는 환경변수로 정하고 namespace마다 watch합니다. 그래서 관찰 권한도 namespace에 한정된 Role로 줄 수 있습니다. 클러스터 밖에서 개발할 때는 kubeconfig context를 이름으로 정해야 watch하고, kubeconfig의 current-context는 따라가지 않습니다. context를 바꿨을 때 다른 클러스터를 보거나 거기에 조치하지 않게 하기 위해서입니다(2026-11-14, `docs/guides/T12.md`).
@@ -183,6 +183,8 @@ SDK가 앱을 망치면 안 됩니다. 다음을 지킵니다.
 | 롤백 | 바로 이전 revision의 ReplicaSet 템플릿으로 Deployment를 되돌림. API에 롤백 명령이 따로 없어 직접 구현 | replicasets: list, deployments: get, patch | 새 버전 배포 뒤 문제 |
 
 관찰에 필요한 권한은 pods, deployments, replicasets, events, horizontalpodautoscalers의 get/list/watch와 services의 get/list입니다.
+
+SDK 신원 확인을 토큰으로 하면(9장) 서버에 클러스터 범위 권한 `authentication.k8s.io` `tokenreviews: create` 하나가 더 필요합니다(`deploy/server/rbac-tokenreview.yaml`, ClusterRole과 ClusterRoleBinding). TokenReview는 클러스터 범위 자원이라 namespace에 한정된 Role로 줄 수 없습니다. 조치 권한이 아니라 받은 토큰이 유효한지 묻는 검증 권한이고, 자원을 읽거나 바꾸지 못하며 토큰을 만들지도 못합니다. 'ClusterRole로 조치 권한을 주지 않는다'는 규칙의 예외가 아닙니다(2026-12-07 사용자 결정, `docs/guides/T30.md` 결정 4).
 
 주의할 점:
 
@@ -283,13 +285,15 @@ SDK (앱 안)                         서버
   "pod": { "namespace": "shop", "name": "orders-7d9f8-x2kq1" },
   "instanceId": "4f1c2a9e",
   "app": { "name": "orders", "version": "1.4.2" },
-  "capabilities": ["snapshot"]
+  "capabilities": ["snapshot"],
+  "token": "eyJhbGciOi..."
 }
 ```
 
 - `instanceId`: SDK가 시작할 때 무작위로 만듭니다. Pod 이름은 같은데 `instanceId`가 바뀌었으면 컨테이너가 재시작된 것입니다.
 - `capabilities`: 이 SDK가 응답할 수 있는 요청 목록입니다.
-- `app`과 `capabilities`는 선택입니다. 나머지는 필수입니다.
+- `token`: 앱 Pod에 붙인 ServiceAccount 토큰입니다(1~4096자, 2026-12-07, T30). SDK가 환경변수 `GLASSPOD_TOKEN_FILE`의 파일에서 연결할 때마다 읽어 보냅니다. 서버가 TokenReview로 검증하고(9장) 로그, 연결 기록, API 본문 어디에도 남기지 않습니다. 필드 추가라 `protocol`은 1 그대로이고, 모르는 서버는 무시합니다.
+- `app`, `capabilities`, `token`은 선택입니다. 나머지는 필수입니다.
 
 #### welcome / reject (서버 → SDK)
 
@@ -310,7 +314,10 @@ SDK (앱 안)                         서버
   - `hello-timeout`: 연결한 뒤 10초 동안 `hello`가 없음
   - `unknown-pod`: 쿠버네티스에 없는 Pod (9장 신원 확인, 2026-12-03)
   - `pod-ip-mismatch`: 접속 IP가 그 Pod의 IP가 아님(Pod에 IP가 없거나 이미 끝난 Pod 포함)
-  - `cannot-verify`: 서버가 확인할 방법이 없음(감시하지 않는 namespace, 그 namespace의 Pod 목록을 받지 못함)
+  - `cannot-verify`: 서버가 확인할 방법이 없음(감시하지 않는 namespace, 그 namespace의 Pod 목록을 받지 못함, 토큰 방식에서는 TokenReview를 부를 수 없음·권한 없음·시간 초과)
+  - `token-missing`: 토큰으로 확인하는 서버인데 `hello`에 토큰이 없음 (9장 신원 확인, 2026-12-07)
+  - `token-invalid`: 토큰을 쿠버네티스가 받지 않음(만료, 서명, audience가 다름, 지워진 Pod의 토큰) 또는 Pod에 묶이지 않은 토큰, JWT 모양이 아님
+  - `token-pod-mismatch`: 토큰은 맞지만 `hello`의 Pod가 아닌 다른 Pod의 것(namespace·이름·uid가 다름), 또는 이미 끝난 Pod
 - 신원 확인이 켜진 서버는 맞는 것을 확인할 때까지 `welcome`이나 `reject`를 최대 5초 늦춥니다. SDK가 `welcome`을 기다리는 시간(10초, 7.4)보다 짧습니다. 그동안 온 다른 메시지는 버립니다.
 
 #### heartbeat (서버 → SDK, 정해진 주기마다)
@@ -487,6 +494,23 @@ env:
 
 세 값 가운데 하나라도 없거나 `GLASSPOD_SERVER`가 `ws://`·`wss://` 주소가 아니면 SDK는 경고 한 줄을 남기고 꺼지며, 앱은 그대로 동작합니다.
 
+서버가 SDK의 신원을 ServiceAccount 토큰으로 확인하면(9장) 선택 환경변수 `GLASSPOD_TOKEN_FILE`(절대 경로)에 토큰 파일을 알려 줍니다. 토큰은 audience를 전용 값으로 정한 projected 토큰이어야 하고, SDK가 도는 컨테이너에만 마운트합니다(2026-12-07, `docs/guides/T30.md`).
+
+```yaml
+env:
+  - name: GLASSPOD_TOKEN_FILE
+    value: /var/run/secrets/glasspod/token
+volumeMounts:
+  - { name: glasspod-token, mountPath: /var/run/secrets/glasspod, readOnly: true }
+volumes:
+  - name: glasspod-token
+    projected:
+      sources:
+        - serviceAccountToken: { audience: glasspod, expirationSeconds: 600, path: token }
+```
+
+경로가 상대 경로면 SDK가 꺼집니다. 파일을 읽을 수 없으면 경고를 한 번 남기고 토큰 없이 `hello`를 보내며, 토큰으로 확인하는 서버는 `token-missing`으로 거절합니다. 기본 ServiceAccount 토큰 경로로 대신하지 않습니다(그 토큰은 audience가 API 서버라 받은 쪽이 앱 Pod의 쿠버네티스 권한을 쓸 수 있음).
+
 데모 앱의 매니페스트(`deploy/demo/demo-app.yaml`)가 이 설정을 쓰는 예입니다(2026-11-14, `docs/guides/T15.md`).
 
 재시작(5.4)이나 롤아웃 때 요청을 잃지 않으려면 컨테이너에 preStop 지연을 둡니다. Pod가 Service에서 빠진 것이 퍼지는 동안 앱이 계속 답하고, 그 뒤 SIGTERM을 받아 하던 일을 마치고 끝납니다. 지연과 앱의 종료 시간을 합쳐 유예 시간(`terminationGracePeriodSeconds`, 기본 30초) 안에 들게 합니다. 데모 앱은 5초입니다(2026-11-22, `docs/guides/T22.md`). 로컬 클러스터에서 지연이 없을 때 롤아웃 한 번에 초당 50건 가운데 60건이 실패했고, 5초를 두면 0건이었습니다.
@@ -520,9 +544,15 @@ glasspod.stop();                                        // 연결을 닫음. 이
     - 로컬 클러스터에서 클러스터 안 서버가 보는 접속 주소는 `::ffff:10.1.0.25`처럼 `::ffff:` 접두어가 붙은 그 Pod의 IP입니다(2026-11-14, T16). 주소는 글자가 아니라 값으로 비교합니다.
     - 새 Pod의 SDK는 쿠버네티스에 Pod IP가 올라오기 전에 먼저 붙습니다(로컬 클러스터의 새 Pod 9개 중 8개, 0.2~0.7초 앞섬). 그래서 맞지 않으면 최대 5초까지 다시 본 뒤 거절합니다. SDK는 거절되어도 계속 다시 시도합니다(7.4).
     - 확인할 방법이 없으면 거절합니다: 감시하지 않는 namespace, 서버가 그 namespace의 Pod 목록을 받지 못함. watch가 도중에 실패하면 받아 둔 Pod는 그대로 대조합니다.
-    - 클러스터 안 서버는 기본으로 켜고, 밖에서 띄운 서버는 끕니다. 노트북 서버에는 클러스터 Pod의 접속 주소가 `127.0.0.1`로 보이기 때문입니다(T15). 환경변수 `GLASSPOD_AGENT_VERIFY`(`pod-ip`·`off`)로 바꿉니다. 꺼진 서버는 `hello`의 Pod 이름을 그대로 믿습니다.
-    - 막지 못하는 것: 같은 Pod의 다른 컨테이너(IP가 같음), 같은 노드의 `hostNetwork` Pod끼리. 서비스 메시나 NAT처럼 접속 주소가 바뀌는 클러스터에서는 대조할 수 없어 꺼야 합니다.
-  - 이후: SDK가 ServiceAccount 토큰을 보내고 서버가 TokenReview API로 검증합니다.
+    - 클러스터 안 서버는 기본으로 켜고, 밖에서 띄운 서버는 끕니다. 노트북 서버에는 클러스터 Pod의 접속 주소가 `127.0.0.1`로 보이기 때문입니다(T15). 환경변수 `GLASSPOD_AGENT_VERIFY`(`pod-ip`·`token`·`off`)로 바꿉니다(`token`은 아래 v2). 꺼진 서버는 `hello`의 Pod 이름을 그대로 믿습니다.
+    - 막지 못하는 것: 같은 Pod의 다른 컨테이너(IP가 같음), 같은 노드의 `hostNetwork` Pod끼리. 서비스 메시나 NAT처럼 접속 주소가 바뀌는 클러스터에서는 대조할 수 없어 `token`을 쓰거나 꺼야 합니다.
+  - v2 토큰(2026-12-07, `docs/guides/T30.md`): `GLASSPOD_AGENT_VERIFY=token`이면 SDK가 `hello`에 ServiceAccount 토큰을 싣고, 서버가 TokenReview API로 검증해 토큰이 묶인 Pod와 `hello`의 Pod가 같을 때만 `welcome`을 보냅니다. 접속 IP는 보지 않습니다.
+    - 토큰은 앱 Pod에 projected 볼륨으로 붙인 전용 audience(기본 `glasspod`, 서버 환경변수 `GLASSPOD_TOKEN_AUDIENCE`) 토큰입니다. 기본 자동 마운트 토큰은 audience가 쿠버네티스 API 서버라, 받은 쪽(서버, 잘못 설정된 `GLASSPOD_SERVER`, 평문 ws를 엿본 쪽)이 그 Pod의 권한으로 API를 부를 수 있어 받지 않습니다. 전용 토큰은 API 서버가 받지 않으므로 새어 나가도 Glasspod를 사칭하는 데밖에 쓰지 못합니다.
+    - 서버는 TokenReview 요청에 audience를 넣고, 응답의 `authenticated`가 `true`이고 `audiences`에 그 값이 있고 `extra`에 Pod 이름·uid가 있을 때만 받습니다. Pod에 묶이지 않은 토큰은 같은 ServiceAccount의 아무 Pod나 다른 Pod 이름을 댈 수 있어 받지 않습니다. 그 뒤 토큰의 namespace·Pod 이름이 `hello`와 같고, 서버가 watch로 아는 그 Pod의 uid가 토큰의 `pod-uid`와 같을 때 받습니다(Pod가 아직 watch에 오지 않았으면 5초까지 기다림).
+    - 막는 것: 같은 Pod의 다른 컨테이너(토큰 볼륨을 마운트하지 않은 컨테이너), `hostNetwork` Pod끼리, 서비스 메시·NAT, 지워진 Pod의 IP를 받은 Pod. 노트북 서버(`GLASSPOD_KUBE_CONTEXT`)도 접속 주소가 `127.0.0.1`이어도 확인합니다.
+    - 쿠버네티스를 부르기 전에 감시하는 namespace와 JWT 모양을 보고, 동시 TokenReview는 16개까지(넘으면 `cannot-verify`)입니다. 성공한 결과를 보관하지 않고, 받은 뒤에는 다시 보지 않습니다. 토큰은 어디에도 남기지 않습니다. 막는 것은 동시 개수뿐이고 초당 횟수 제한은 없습니다. `/agent`에 닿는 쪽이 거절될 토큰을 되풀이해 보내면 서버는 동시 16개 안에서 API 서버를 계속 부릅니다.
+    - 코드의 기본값은 그대로(클러스터 안 `pod-ip`)이고 `deploy/server/server.yaml`이 `token`을 씁니다. `token`인 서버는 토큰 볼륨이 없는 앱을 모두 거절합니다.
+    - 막지 못하는 것: 토큰이 평문 `ws://`로 가므로 같은 클러스터 네트워크에서 엿본 쪽이 토큰 만료(최대 약 10분) 전까지 그 Pod인 척할 수 있습니다(전용 audience와 짧은 수명이 피해를 줄이고, 근본 해결은 `wss`). 지워진 Pod의 토큰은 쿠버네티스 API 서버의 인증 캐시 때문에 삭제 뒤 몇 초 동안 TokenReview를 통과하지만(로컬 측정에서 삭제 뒤 4초까지 통과, 6초부터 거절), 그때도 서버가 watch에서 그 Pod가 없거나 uid가 다르면 거절합니다.
 - **SDK로 가는 요청은 읽기 전용**: 서버를 통해 앱 상태를 바꾸는 통로를 만들지 않습니다.
 - **서버 권한 최소화**: RBAC로 5.4의 권한만 줍니다. 전체 재시작·롤백의 `deployments: patch`는 Deployment의 이미지·명령·환경변수까지 바꿀 수 있는 권한입니다. 서버는 두 조치의 정해진 patch만 보내지만, 화면에 로그인이 없어 화면을 열 수 있는 사람은 두 조치를 실행할 수 있습니다(2026-12-05, `docs/guides/T29.md` '알려진 한계'). 개발 중에는 조치 대상 namespace를 제한합니다. 서버는 `GLASSPOD_ACTION_NAMESPACES`에 적은 namespace에서만 조치하고, 값이 없으면 조치를 모두 거부합니다(2026-11-21). 노트북에서 띄운 서버는 kubeconfig의 권한을 그대로 쓰므로 RBAC가 아니라 이 값이 막습니다.
 - **다른 출처의 요청 막기**: 조치 API는 `Content-Type: application/json`만 받습니다. 다른 출처의 페이지는 CORS 사전 요청 없이 JSON을 보낼 수 없고, 서버는 CORS를 열지 않습니다(2026-11-21).
@@ -540,7 +570,6 @@ glasspod.stop();                                        // 연결을 닫음. 이
 ## 11. 이후 확장
 
 - Spring Boot SDK: 스레드 덤프(`threadDump` 요청), 데드락 감지, 스레드 풀·커넥션 풀 사용량
-- ServiceAccount 토큰으로 SDK 신원 확인
 - 히스토그램 지표
 - PostgreSQL 저장소 어댑터: 서버 기록을 DB에 남김(3장 '서버 데이터 보관')
 - 다크 모드: 색을 정하고 웹 화면에 적용(12장)

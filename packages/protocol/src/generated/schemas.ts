@@ -126,6 +126,13 @@ export const sdkMessageSchema = {
             type: "string",
           },
         },
+        token: {
+          description:
+            "앱 Pod에 붙인 ServiceAccount 토큰(audience를 전용 값으로 정한 projected 토큰)입니다. SDK가 환경변수 GLASSPOD_TOKEN_FILE의 파일에서 읽어 보내고, 서버가 TokenReview로 검증해 pod와 맞는지 봅니다. 서버는 이 값을 로그나 기록에 남기지 않습니다.",
+          type: "string",
+          minLength: 1,
+          maxLength: 4096,
+        },
       },
     },
     MetricName: {

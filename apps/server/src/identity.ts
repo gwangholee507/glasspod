@@ -1,13 +1,21 @@
-// SDK 신원 확인입니다(design.md 9장, docs/guides/T25.md). hello가 말한 Pod의 쿠버네티스 IP와 실제 접속 IP를 대조합니다.
-// 판단(checkPodIdentity)과 맞을 때까지 기다리기(awaitIdentity)를 연결 처리(agent.ts)와 떼어 두어 단위 테스트합니다.
+// SDK 신원 확인입니다(design.md 9장, docs/guides/T25.md, docs/guides/T30.md).
+// pod-ip: hello가 말한 Pod의 쿠버네티스 IP와 실제 접속 IP를 대조합니다.
+// token: hello에 실린 ServiceAccount 토큰을 TokenReview로 검증해 토큰에 묶인 Pod와 hello의 Pod를 맞춥니다.
+// 판단(checkPodIdentity, checkTokenPod)과 맞을 때까지 기다리기(awaitIdentity)를 연결 처리(agent.ts)와 떼어 두어 단위 테스트합니다.
 import { BlockList, isIP } from "node:net";
 import type { PodRef } from "@glasspod/protocol";
 import type { ClusterState, PodSummary } from "./cluster.js";
 import type { RejectReason } from "./handshake.js";
 import type { KubeSource } from "./kube.js";
+import { isTokenShaped } from "./token-review.js";
+import type {
+  TokenIdentity,
+  TokenReviewResult,
+  TokenReviewer,
+} from "./token-review.js";
 
 // 확인 방식입니다. GLASSPOD_AGENT_VERIFY의 값입니다.
-export const AGENT_VERIFY_MODES = ["pod-ip", "off"] as const;
+export const AGENT_VERIFY_MODES = ["pod-ip", "token", "off"] as const;
 export type AgentVerifyMode = (typeof AGENT_VERIFY_MODES)[number];
 
 // 새 Pod의 SDK는 쿠버네티스에 Pod IP가 올라오기 전에 먼저 접속합니다(T25 '사전 확인').
@@ -21,7 +29,12 @@ export type IdentityCheck =
       verified: false;
       reason: Extract<
         RejectReason,
-        "unknown-pod" | "pod-ip-mismatch" | "cannot-verify"
+        | "unknown-pod"
+        | "pod-ip-mismatch"
+        | "cannot-verify"
+        | "token-missing"
+        | "token-invalid"
+        | "token-pod-mismatch"
       >;
       // 서버 로그에만 남기는 설명입니다. SDK에는 reason만 보냅니다.
       detail: string;
@@ -29,11 +42,23 @@ export type IdentityCheck =
       mayChange: boolean;
     };
 
-// hello가 말한 Pod와 접속 주소를 받아 판단하는 함수입니다.
-export type AgentVerifier = (
-  pod: PodRef,
-  remote: string | undefined,
-) => IdentityCheck;
+// 확인할 hello입니다. token은 hello에서 떼어 낸 값이고 여기서만 쓰입니다(handshake.ts, T30 결정 15).
+export interface IdentityRequest {
+  pod: PodRef;
+  remote: string | undefined;
+  token: string | undefined;
+}
+
+// 신원 확인기입니다. verify는 확인되거나 기다려도 소용없을 때까지, 길어도 VERIFY_WAIT_MS 동안 판단해 done을 한 번 부릅니다.
+// 처음 판단으로 끝나면 그 자리에서 부릅니다(waited는 기다렸는지). 돌려주는 함수는 연결이 먼저 끝났을 때 불러 그만둡니다.
+export interface AgentVerifier {
+  // 받은 연결의 로그에 남기는 확인 방식입니다.
+  readonly method: "pod-ip" | "token";
+  verify(
+    request: IdentityRequest,
+    done: (result: IdentityCheck, waited: boolean) => void,
+  ): () => void;
+}
 
 // 요청한 값(없으면 undefined)과 쿠버네티스 접속 방식으로 확인 방식을 정합니다(T25 결정 2, 4).
 // 클러스터 밖에서는 접속 주소가 Pod IP로 보이지 않으므로 기본으로 끕니다.
@@ -44,10 +69,10 @@ export function chooseAgentVerify(
   if (requested === undefined) {
     return source === "in-cluster" ? "pod-ip" : "off";
   }
-  // watch 없이 켜면 모든 SDK를 거절하게 됩니다.
-  if (requested === "pod-ip" && source === "disabled") {
+  // watch 없이 켜면 모든 SDK를 거절하게 됩니다. token은 TokenReview도 쿠버네티스에 부릅니다.
+  if (requested !== "off" && source === "disabled") {
     throw new Error(
-      "GLASSPOD_AGENT_VERIFY=pod-ip needs a kubernetes connection (set GLASSPOD_KUBE_CONTEXT or run in a cluster)",
+      `GLASSPOD_AGENT_VERIFY=${requested} needs a kubernetes connection (set GLASSPOD_KUBE_CONTEXT or run in a cluster)`,
     );
   }
   return requested;
@@ -70,11 +95,13 @@ function podAddresses(pod: PodSummary): string[] {
   return pod.ip === undefined ? [] : [pod.ip, ...(pod.otherIps ?? [])];
 }
 
+type Refusal = Extract<IdentityCheck, { verified: false }>;
+
 function refused(
-  reason: Extract<IdentityCheck, { verified: false }>["reason"],
+  reason: Refusal["reason"],
   detail: string,
   mayChange: boolean,
-): IdentityCheck {
+): Refusal {
   return { verified: false, reason, detail, mayChange };
 }
 
@@ -119,12 +146,13 @@ export function checkPodIdentity(
   );
 }
 
-// 확인되거나 기다려도 소용없을 때까지, 길어도 VERIFY_WAIT_MS 동안 다시 판단해 done을 한 번 부릅니다.
+// 확인되거나 기다려도 소용없을 때까지, 길어도 waitMs 동안 다시 판단해 done을 한 번 부릅니다.
 // 처음 판단으로 끝나면 그 자리에서 부릅니다. waited는 기다렸는지입니다.
 // 돌려주는 함수는 연결이 먼저 끝났을 때 불러 기다리기를 그만둡니다. 그 뒤에는 done을 부르지 않습니다.
 export function awaitIdentity(
   check: () => IdentityCheck,
   done: (result: IdentityCheck, waited: boolean) => void,
+  waitMs = VERIFY_WAIT_MS,
 ): () => void {
   const first = check();
   if (first.verified || !first.mayChange) {
@@ -150,6 +178,154 @@ export function awaitIdentity(
       finish(result);
     }
   }, VERIFY_POLL_MS);
-  const deadline = setTimeout(() => finish(check()), VERIFY_WAIT_MS);
+  const deadline = setTimeout(() => finish(check()), waitMs);
   return cancel;
+}
+
+// 접속 주소를 Pod IP와 대조하는 확인기입니다(T25).
+export function podIpVerifier(
+  cluster: ClusterState,
+  namespaces: readonly string[],
+): AgentVerifier {
+  return {
+    method: "pod-ip",
+    verify: (request, done) =>
+      awaitIdentity(
+        () =>
+          checkPodIdentity(request.pod, request.remote, cluster, namespaces),
+        done,
+      ),
+  };
+}
+
+// 쿠버네티스를 부르기 전에 하는 값싼 검사입니다(T30 결정 14). 거절할 이유가 없으면 undefined입니다.
+export function checkTokenRequest(
+  request: IdentityRequest,
+  namespaces: readonly string[],
+): IdentityCheck | undefined {
+  if (!namespaces.includes(request.pod.namespace)) {
+    return refused("cannot-verify", "namespace is not watched", false);
+  }
+  if (request.token === undefined) {
+    return refused("token-missing", "hello has no token", false);
+  }
+  if (!isTokenShaped(request.token)) {
+    return refused("token-invalid", "token does not look like a JWT", false);
+  }
+  return undefined;
+}
+
+// TokenReview 결과를 hello의 Pod와 맞춥니다. 토큰이 맞아도 다른 Pod의 것이면 거절합니다.
+export function judgeTokenReview(
+  result: TokenReviewResult,
+  claim: PodRef,
+): { identity: TokenIdentity } | Refusal {
+  if (result.kind === "unavailable") {
+    return refused("cannot-verify", result.detail, false);
+  }
+  if (result.kind === "invalid") {
+    return refused("token-invalid", result.detail, false);
+  }
+  const { identity } = result;
+  if (
+    identity.namespace !== claim.namespace ||
+    identity.podName !== claim.name
+  ) {
+    return refused(
+      "token-pod-mismatch",
+      `token is for pod ${identity.namespace}/${identity.podName}, not ${claim.namespace}/${claim.name}`,
+      false,
+    );
+  }
+  return { identity };
+}
+
+// 토큰이 가리키는 Pod가 쿠버네티스 watch에 있고 uid가 같은지 봅니다(T30 결정 10, 11).
+// 새 Pod가 아직 watch에 오지 않았거나 같은 이름의 옛 Pod가 남아 있는 틈은 기다리면 바뀝니다.
+export function checkTokenPod(
+  identity: TokenIdentity,
+  cluster: ClusterState,
+): IdentityCheck {
+  const pod = cluster.pods.get(identity.namespace, identity.podName);
+  if (pod === undefined) {
+    return cluster.isWatchingPods(identity.namespace)
+      ? refused("unknown-pod", "no such pod in kubernetes", true)
+      : refused("cannot-verify", "pods are not being watched", true);
+  }
+  if (pod.phase === "Succeeded" || pod.phase === "Failed") {
+    return refused(
+      "token-pod-mismatch",
+      `pod has finished (phase ${pod.phase})`,
+      false,
+    );
+  }
+  if (pod.uid !== identity.podUid) {
+    return refused(
+      "token-pod-mismatch",
+      `token is for another pod with the same name (uid ${identity.podUid}, kubernetes has ${pod.uid})`,
+      true,
+    );
+  }
+  return { verified: true };
+}
+
+interface TokenVerifierOptions {
+  review: TokenReviewer;
+  cluster: ClusterState;
+  namespaces: readonly string[];
+  // 신원 확인 전체에 쓰는 시간입니다. TokenReview에 쓴 시간을 뺀 나머지를 Pod가 watch에 오기를 기다리는 데 씁니다.
+  waitMs?: number;
+}
+
+// 토큰을 TokenReview로 검증하는 확인기입니다(T30). 접속 주소는 보지 않습니다.
+export function tokenVerifier(options: TokenVerifierOptions): AgentVerifier {
+  const { review, cluster, namespaces } = options;
+  const waitMs = options.waitMs ?? VERIFY_WAIT_MS;
+  return {
+    method: "token",
+    verify: (request, done) => {
+      const early = checkTokenRequest(request, namespaces);
+      if (early !== undefined || request.token === undefined) {
+        done(
+          early ?? refused("token-missing", "hello has no token", false),
+          false,
+        );
+        return () => {};
+      }
+      const startedAt = performance.now();
+      const controller = new AbortController();
+      let cancelled = false;
+      let cancelWait: () => void = () => {};
+      const cancel = (): void => {
+        cancelled = true;
+        controller.abort();
+        cancelWait();
+      };
+      // review는 예외를 던지지 않지만, 던져도 확인할 수 없다고 답합니다.
+      review(request.token, controller.signal).then(
+        (result) => {
+          if (cancelled) {
+            return;
+          }
+          const judged = judgeTokenReview(result, request.pod);
+          if (!("identity" in judged)) {
+            done(judged, true);
+            return;
+          }
+          const left = Math.max(0, waitMs - (performance.now() - startedAt));
+          cancelWait = awaitIdentity(
+            () => checkTokenPod(judged.identity, cluster),
+            (check) => done(check, true),
+            left,
+          );
+        },
+        () => {
+          if (!cancelled) {
+            done(refused("cannot-verify", "token review failed", false), true);
+          }
+        },
+      );
+      return cancel;
+    },
+  };
 }

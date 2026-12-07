@@ -27,6 +27,7 @@ import {
 } from "./snapshot.js";
 import type { SnapshotSources } from "./snapshot.js";
 import { StateStore } from "./states.js";
+import { createTokenReader } from "./token.js";
 
 export type { Counter, EventOptions, HttpErrorMiddleware, HttpMiddleware };
 
@@ -72,6 +73,7 @@ const snapshotSources: SnapshotSources = {
 let unwatchCrashes: (() => void) | undefined;
 
 // 서버 주소와 Pod 정보는 환경변수(GLASSPOD_SERVER, POD_NAME, POD_NAMESPACE)에서 읽습니다.
+// 서버가 토큰으로 신원을 확인하면 GLASSPOD_TOKEN_FILE의 ServiceAccount 토큰도 보냅니다.
 // 설정에 문제가 있으면 경고 한 줄을 남기고 아무것도 하지 않습니다. 앱으로 예외를 던지지 않습니다.
 function start(options: StartOptions = {}): void {
   try {
@@ -112,6 +114,10 @@ function start(options: StartOptions = {}): void {
       nextSeq,
       ...(app === undefined ? {} : { app }),
       capabilities: SUPPORTED_ACTIONS,
+      // 서버가 신원을 토큰으로 확인할 때 쓰는 ServiceAccount 토큰입니다. 연결할 때마다 파일에서 다시 읽습니다(T30).
+      ...(result.config.tokenFile === undefined
+        ? {}
+        : { readToken: createTokenReader(result.config.tokenFile) }),
       // 보관한 event를 먼저 보내고(일어난 순서), 끊긴 동안을 덮는 metrics를 보냅니다.
       // 한쪽에서 난 오류가 다른 쪽을 막지 않게 따로 감쌉니다.
       onConnected: (settings) => {

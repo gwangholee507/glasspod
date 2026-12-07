@@ -32,7 +32,8 @@ spec:
       labels:
         app: glasspod-server
     spec:
-      # 이 ServiceAccount의 토큰으로 쿠버네티스 API를 부릅니다. 권한은 rbac-*.yaml의 Role입니다.
+      # 이 ServiceAccount의 토큰으로 쿠버네티스 API를 부릅니다. 권한은 rbac-<namespace>.yaml의 Role과
+      # rbac-tokenreview.yaml의 ClusterRole(SDK 토큰 검증, 클러스터 범위라 Role로 줄 수 없음)입니다.
       # GLASSPOD_KUBE_CONTEXT가 없고 KUBERNETES_SERVICE_HOST가 있으면 서버가 이 토큰을 씁니다(docs/guides/T12.md 결정 4).
       serviceAccountName: glasspod-server
       securityContext:
@@ -47,9 +48,17 @@ spec:
             # HTTP(/health, /api)와 SDK WebSocket(/agent)을 함께 받습니다. GLASSPOD_PORT의 기본값(8080)과 같습니다.
             - name: http
               containerPort: 8080
-          # SDK 신원 확인(접속 IP와 Pod IP 대조)은 클러스터 안에서 기본으로 켜집니다(docs/guides/T25.md).
-          # 서비스 메시처럼 접속 주소가 바뀌어 대조할 수 없는 클러스터에서만 env에 GLASSPOD_AGENT_VERIFY="off"를 더해 끕니다.
+          # SDK 신원 확인입니다(design.md 9장). 코드의 기본값은 클러스터 안에서 접속 IP와 Pod IP를 대조하는 pod-ip입니다(docs/guides/T25.md).
+          # 이 매니페스트는 SDK가 보낸 ServiceAccount 토큰을 TokenReview로 검증하는 token을 씁니다(docs/guides/T30.md).
+          # token이면 앱 Pod에 audience가 glasspod인 projected 토큰 볼륨이 있어야 하고(deploy/demo/demo-app.yaml), 없는 앱은 거절됩니다.
+          # 토큰 볼륨이 없는 앱을 붙이거나 TokenReview 권한(rbac-tokenreview.yaml)을 주지 않으려면 값을 pod-ip로 바꿉니다.
+          # 서비스 메시처럼 접속 주소가 바뀌어 pod-ip로 대조할 수 없으면 token을 쓰거나 off로 끕니다.
           env:
+            - name: GLASSPOD_AGENT_VERIFY
+              value: token
+            # 받을 토큰의 audience입니다. 앱 Pod의 projected 토큰 audience와 같아야 합니다. 기본값이 glasspod라 적지 않아도 됩니다.
+            # - name: GLASSPOD_TOKEN_AUDIENCE
+            #   value: glasspod
             # watch할 namespace입니다. 여기에 더한 namespace마다 rbac-<namespace>.yaml의 Role도 있어야 합니다.
             - name: GLASSPOD_NAMESPACES
               value: glasspod-demo

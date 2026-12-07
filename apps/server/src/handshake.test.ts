@@ -29,6 +29,7 @@ describe("decideHello", () => {
     expect(decision).toEqual({
       accepted: true,
       hello,
+      token: undefined,
       welcome: {
         type: "welcome",
         metricsIntervalMs: 5000,
@@ -36,6 +37,34 @@ describe("decideHello", () => {
         heartbeatIntervalMs: 15000,
       },
     });
+  });
+
+  it("takes the token out of the hello and returns it apart", () => {
+    const decision = decideHello(
+      JSON.stringify({ ...hello, token: "a.b.c" }),
+      settings,
+    );
+    expect(decision.accepted).toBe(true);
+    if (decision.accepted) {
+      expect(decision.token).toBe("a.b.c");
+      expect(decision.hello).toEqual(hello);
+      expect(JSON.stringify(decision.hello)).not.toContain("a.b.c");
+    }
+  });
+
+  it("rejects a token that is too long or not a string, without the value in the detail", () => {
+    for (const token of ["x".repeat(4097), 5, ""]) {
+      const decision = decideHello(
+        JSON.stringify({ ...hello, token }),
+        settings,
+      );
+      expect(decision.accepted).toBe(false);
+      if (!decision.accepted) {
+        expect(decision.reason).toBe("invalid-hello");
+        expect(decision.detail).toContain("token");
+        expect(decision.detail).not.toContain("xxxx");
+      }
+    }
   });
 
   it("accepts a hello with unknown fields", () => {

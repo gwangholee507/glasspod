@@ -20,6 +20,9 @@ spec:
         # Service selector와 ReplicaSet selector가 함께 쓰는 라벨입니다. 격리(T23)는 이 라벨을 바꿉니다.
         app: demo-app
     spec:
+      # 이 앱은 쿠버네티스 API를 부르지 않으므로 API 서버용 ServiceAccount 토큰은 마운트하지 않습니다.
+      # 아래 glasspod-token 볼륨은 이 설정과 상관없이 붙습니다(docs/guides/T30.md 결정 1).
+      automountServiceAccountToken: false
       containers:
         - name: demo-app
           image: glasspod-demo-app:dev
@@ -41,6 +44,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            # Glasspod 서버가 SDK의 신원을 토큰으로 확인할 때 보내는 ServiceAccount 토큰의 위치입니다(docs/guides/T30.md).
+            # SDK가 연결할 때마다 이 파일을 읽습니다. 서버가 pod-ip로 확인하면 이 토큰은 쓰이지 않습니다.
+            - name: GLASSPOD_TOKEN_FILE
+              value: /var/run/secrets/glasspod/token
             # 힙 한도를 메모리 한도(256Mi)보다 크게 둡니다. 메모리 증가(leak)가 V8 heap out of memory가 아니라
             # 컨테이너 OOMKilled로 끝나게 하려는 것입니다(T10 결정 15). 두지 않으면 Node 기본값이 약 259MiB입니다.
             - name: NODE_OPTIONS
@@ -71,6 +78,21 @@ spec:
           securityContext:
             runAsNonRoot: true
             allowPrivilegeEscalation: false
+          volumeMounts:
+            # SDK가 도는 이 컨테이너에만 마운트합니다. 사이드카에는 붙이지 않습니다.
+            - name: glasspod-token
+              mountPath: /var/run/secrets/glasspod
+              readOnly: true
+      volumes:
+        # Glasspod 서버용 ServiceAccount 토큰입니다. audience를 glasspod로 정해 API 서버는 받지 않는 토큰이고,
+        # 쿠버네티스가 이 Pod(이름과 uid)에 묶습니다. 600초는 최솟값이고 kubelet이 만료 전에 파일을 갈아 끼웁니다.
+        - name: glasspod-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: glasspod
+                  expirationSeconds: 600
+                  path: token
 ---
 apiVersion: v1
 kind: Service

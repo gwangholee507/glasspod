@@ -1,6 +1,7 @@
 // SDK의 WebSocket 연결(/agent)을 받습니다(design.md 7.1).
 // 첫 메시지로 hello를 받아 welcome 또는 reject로 답하고, 그 뒤 메시지는 검증만 합니다.
-// 신원 확인이 켜져 있으면 hello의 Pod와 접속 IP가 맞는 것을 확인한 뒤에 welcome을 보냅니다(identity.ts, T25).
+// 신원 확인이 켜져 있으면 hello의 Pod가 접속 IP(T25) 또는 ServiceAccount 토큰(T30)과 맞는 것을 확인한 뒤에 welcome을 보냅니다(identity.ts).
+// hello에 실린 토큰은 handshake.ts가 떼어 내므로, 이 파일의 hello(연결 목록과 저장소에 들어가는 값)에는 토큰이 없습니다.
 // welcome 뒤에는 heartbeat를 주기마다 보내 SDK가 응답 없는 연결을 알아채게 합니다(design.md 7.4).
 // hello를 받아들인 연결은 연결 목록(agents.ts)에 넣고, response는 그 연결에 넘겨 기다리던 요청과 짝짓습니다(T09).
 // 연결, 메시지, 끊김은 AppStates(pods.ts)에 넘겨 지금 상태와 기록을 만듭니다(T11).
@@ -14,7 +15,6 @@ import type { AgentRegistry } from "./agents.js";
 import type { ServerConfig } from "./config.js";
 import { decideHello, rejectMessage } from "./handshake.js";
 import type { RejectReason } from "./handshake.js";
-import { awaitIdentity } from "./identity.js";
 import type { AgentVerifier } from "./identity.js";
 import { log } from "./log.js";
 import type { LogFields } from "./log.js";
@@ -37,7 +37,7 @@ export function attachAgentServer(
   agents: AgentRegistry,
   apps: AppStates,
   // 없으면 hello의 Pod 이름을 그대로 믿습니다.
-  verify?: AgentVerifier,
+  verifier?: AgentVerifier,
 ): WebSocketServer {
   // path가 다른 업그레이드 요청은 ws가 400으로 거절합니다.
   const agentServer = new WebSocketServer({
@@ -46,7 +46,7 @@ export function attachAgentServer(
     maxPayload: MAX_MESSAGE_BYTES,
   });
   agentServer.on("connection", (socket, request) =>
-    handleConnection(socket, request, config, agents, apps, verify),
+    handleConnection(socket, request, config, agents, apps, verifier),
   );
   // http 서버의 오류(예: 포트 사용 중)가 여기로도 전달됩니다. 처리는 index.ts의 서버 오류 처리에서 합니다.
   agentServer.on("error", () => {});
@@ -59,7 +59,7 @@ function handleConnection(
   config: ServerConfig,
   agents: AgentRegistry,
   apps: AppStates,
-  verify: AgentVerifier | undefined,
+  verifier: AgentVerifier | undefined,
 ): void {
   const remote = request.socket.remoteAddress;
   // 올바른 첫 hello입니다. 신원 확인이 끝나기 전에는 이 Pod라고 주장하는 것일 뿐입니다.
@@ -152,14 +152,19 @@ function handleConnection(
   };
 
   // 올바른 hello를 받은 뒤입니다. 신원 확인이 켜져 있으면 확인한 뒤에 받아들입니다.
-  const identify = (claim: HelloMessage, welcome: WelcomeMessage): void => {
-    if (verify === undefined) {
+  // token은 확인에만 쓰고 어디에도 남기지 않습니다.
+  const identify = (
+    claim: HelloMessage,
+    token: string | undefined,
+    welcome: WelcomeMessage,
+  ): void => {
+    if (verifier === undefined) {
       accept(claim, welcome, {});
       return;
     }
     const startedAt = performance.now();
-    stopVerifying = awaitIdentity(
-      () => verify(claim.pod, remote),
+    stopVerifying = verifier.verify(
+      { pod: claim.pod, remote, token },
       (result, waited) => {
         // 닫히는 중인 연결은 받지 않습니다. 같은 Pod의 다른 연결을 밀어내지 않게 합니다.
         if (socket.readyState !== socket.OPEN) {
@@ -170,7 +175,7 @@ function handleConnection(
           return;
         }
         accept(claim, welcome, {
-          verified: "pod-ip",
+          verified: verifier.method,
           waitedMs: waited
             ? Math.round(performance.now() - startedAt)
             : undefined,
@@ -199,7 +204,7 @@ function handleConnection(
       }
       clearTimeout(helloTimer);
       hello = decision.hello;
-      identify(decision.hello, decision.welcome);
+      identify(decision.hello, decision.token, decision.welcome);
       return;
     }
 

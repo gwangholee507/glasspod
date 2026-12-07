@@ -18,6 +18,34 @@ describe("readConfig", () => {
     });
   });
 
+  it("reads the token file path", () => {
+    expect(
+      readConfig({
+        ...valid,
+        GLASSPOD_TOKEN_FILE: " /var/run/secrets/glasspod/token ",
+      }),
+    ).toEqual({
+      ok: true,
+      config: {
+        serverUrl: valid.GLASSPOD_SERVER,
+        pod: { namespace: "shop", name: "orders-7d9f8-x2kq1" },
+        tokenFile: "/var/run/secrets/glasspod/token",
+      },
+    });
+  });
+
+  it("treats an empty token file as not set", () => {
+    const result = readConfig({ ...valid, GLASSPOD_TOKEN_FILE: "  " });
+    expect(result.ok && "tokenFile" in result.config).toBe(false);
+  });
+
+  it("rejects a relative token file path", () => {
+    expect(readConfig({ ...valid, GLASSPOD_TOKEN_FILE: "token" })).toEqual({
+      ok: false,
+      problems: ["GLASSPOD_TOKEN_FILE must be an absolute path"],
+    });
+  });
+
   it("accepts wss://", () => {
     const result = readConfig({
       ...valid,

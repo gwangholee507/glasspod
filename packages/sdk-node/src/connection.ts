@@ -35,6 +35,9 @@ export interface ConnectionOptions {
   app?: HelloMessage["app"];
   // 이 SDK가 답할 수 있는 request의 action입니다. hello의 capabilities로 보냅니다(T09).
   capabilities?: readonly string[];
+  // hello에 실을 ServiceAccount 토큰을 읽습니다. 소켓이 열릴 때마다 부릅니다(kubelet이 토큰을 갈아 끼움).
+  // 읽지 못하면 undefined를 돌려줍니다(token.ts의 createTokenReader). 없으면 토큰 없이 보냅니다(T30).
+  readToken?: () => Promise<string | undefined>;
   // 프로세스에 하나뿐인 seq 카운터입니다. 재연결하거나 다시 시작해도 이어집니다(design.md 7.2).
   nextSeq: () => number;
   // welcome을 받아 연결된 때와, 그 연결이 끝난 때(끊김, stop) 부릅니다. metrics(T05)가 씁니다.
@@ -157,6 +160,30 @@ export class Connection {
     if (socket !== this.socket) {
       return;
     }
+    const { readToken } = this.options;
+    if (readToken === undefined) {
+      this.sendHello(socket, undefined);
+      return;
+    }
+    // 토큰을 읽는 동안 소켓이 끝나거나 바뀔 수 있습니다. 읽은 뒤에 다시 확인합니다.
+    // 읽는 데 오래 걸려도 연결 제한 시간(OPEN_TIMEOUT_MS)이 이 소켓을 끝냅니다.
+    // 읽는 함수가 던져도 토큰 없이 보냅니다. 서버가 거절하면 이유가 보입니다.
+    Promise.resolve()
+      .then(readToken)
+      .then(
+        (token) => guard(() => this.sendHello(socket, token)),
+        (error) =>
+          guard(() => {
+            debug(`token read failed: ${describeError(error)}`);
+            this.sendHello(socket, undefined);
+          }),
+      );
+  }
+
+  private sendHello(socket: WebSocket, token: string | undefined): void {
+    if (socket !== this.socket) {
+      return;
+    }
     const { pod, instanceId, app, capabilities } = this.options;
     const hello: HelloMessage = {
       type: "hello",
@@ -173,9 +200,13 @@ export class Connection {
     if (capabilities !== undefined) {
       hello.capabilities = [...capabilities];
     }
+    if (token !== undefined) {
+      hello.token = token;
+    }
     socket.send(JSON.stringify(hello));
+    // 토큰 값은 로그에 쓰지 않습니다.
     debug(
-      `hello sent seq=${hello.seq} pod=${pod.namespace}/${pod.name} instance=${instanceId}`,
+      `hello sent seq=${hello.seq} pod=${pod.namespace}/${pod.name} instance=${instanceId} token=${token === undefined ? "no" : "yes"}`,
     );
     this.setTimer(WELCOME_TIMEOUT_MS, () =>
       this.end(`no welcome within ${WELCOME_TIMEOUT_MS}ms`),
