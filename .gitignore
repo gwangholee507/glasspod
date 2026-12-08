@@ -12,6 +12,7 @@ node_modules/
 # 빌드 결과
 dist/
 build/
+target/
 *.tsbuildinfo
 
 # 테스트 커버리지

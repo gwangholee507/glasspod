@@ -1,0 +1,15 @@
+{
+  "type": "response",
+  "seq": 4,
+  "ts": 1795000008000,
+  "replyTo": "r-1",
+  "ok": true,
+  "data": {
+    "state": { "app.mode": "draining" },
+    "inFlight": [
+      { "route": "GET /orders/{id}", "elapsedMs": 8200 },
+      { "route": "POST", "elapsedMs": 0 }
+    ],
+    "process": { "uptimeSec": 12.345, "heapUsedBytes": 52428800 }
+  }
+}

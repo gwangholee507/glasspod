@@ -1,0 +1,10 @@
+{
+  "type": "hello",
+  "seq": 0,
+  "ts": 1795000000000,
+  "protocol": 1,
+  "sdk": { "lang": "java", "version": "0.0.0" },
+  "pod": { "namespace": "glasspod-demo", "name": "spring-sample-1" },
+  "instanceId": "3f0c2a8e-6d1b-4a5e-9a0f-1c2d3e4f5a6b",
+  "capabilities": ["snapshot"]
+}

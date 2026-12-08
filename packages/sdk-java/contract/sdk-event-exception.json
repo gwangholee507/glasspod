@@ -1,0 +1,14 @@
+{
+  "type": "event",
+  "seq": 2,
+  "ts": 1795000006000,
+  "level": "error",
+  "name": "exception",
+  "message": "no \"stock\"\nfor order",
+  "count": 3,
+  "data": {
+    "route": "GET /orders/{id}",
+    "errorType": "IllegalStateException",
+    "stack": "java.lang.IllegalStateException: no \"stock\"\nfor order\n\tat demo.Orders.find(Orders.java:42)"
+  }
+}

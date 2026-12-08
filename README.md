@@ -37,7 +37,7 @@ Glasspod는 앱 안에 넣은 SDK로 앱 수준의 상태를 보고, 원인을 �
 
 ## 주요 기능
 
-- **앱 내부 지표 수집**: SDK가 이벤트 루프 지연, 힙, HTTP 응답 시간, 예외, 앱이 등록한 값(큐 길이 등)을 서버로 보냅니다. 서버가 없거나 연결이 끊겨도 앱은 그대로 동작합니다.
+- **앱 내부 지표 수집**: SDK가 이벤트 루프 지연(Node), GC와 스레드 수(Java), 힙, HTTP 응답 시간, 예외, 앱이 등록한 값(큐 길이 등)을 서버로 보냅니다. 서버가 없거나 연결이 끊겨도 앱은 그대로 동작합니다.
 - **Pod 상태 판단**: 서버가 1초마다 SDK 신호와 쿠버네티스 상태를 합쳐 정상, 앱 멈춤 의심, 연결 끊김, 재시작, Pod 이상 등으로 판단합니다. 재시작이면 OOMKilled 같은 종료 이유와 직전 예외를 원인 후보로 보여 줍니다. OOMKilled는 앱이 마지막 event를 보낼 수 없어, 상세 화면이 메모리(RSS) 그래프를 가리킵니다.
 - **다른 Pod와 지표 비교**: 같은 Deployment의 다른 Pod보다 이벤트 루프 지연, 힙, 요청 응답 시간, 5xx, 예외, 앱이 등록한 값이 눈에 띄게 높은 Pod를 찾아 강조합니다. 헬스체크는 통과하는데 한 Pod만 느린 경우를 바로 봅니다.
 - **실시간 화면**: Pod 목록은 위험한 Pod를 '지금 볼 것'으로 묶어 맨 위에 둡니다. 상세 화면은 '무슨 일이 있었나' 타임라인, 지표 그래프, snapshot(처리 중인 요청, 상태 값)을 보여 줍니다.
@@ -60,7 +60,7 @@ Glasspod는 앱 안에 넣은 SDK로 앱 수준의 상태를 보고, 원인을 �
 [웹 화면]  (3) 개발자가 보고, 버튼을 누르면 서버로 요청
 ```
 
-- **SDK** (`packages/sdk-node`): 앱 안에서 상태를 모아 서버로 보내고, 서버의 snapshot 요청에 답합니다.
+- **SDK** (`packages/sdk-node`, `packages/sdk-java`): 앱 안에서 상태를 모아 서버로 보내고, 서버의 snapshot 요청에 답합니다. Node.js와 Java(Spring Boot)가 있습니다.
 - **서버** (`apps/server`): 클러스터 안 Deployment로 돌며 SDK 연결과 쿠버네티스 watch를 Pod 단위로 합칩니다. Pod별 최근 30분 기록을 들고 있고, 웹 화면에 조회 API와 SSE로 실시간 변화를 보냅니다.
 - **웹 화면** (`apps/web`): 목록 · 상세를 보고, 확인 서랍을 거쳐 조치를 요청합니다.
 
@@ -122,6 +122,8 @@ curl -s -X DELETE localhost:3001/faults                     # 모두 끔
 
 ## SDK 쓰기
 
+### Node.js
+
 SDK는 아직 npm에 올리지 않았습니다. 지금은 이 저장소 안에서 `@glasspod/sdk`로 씁니다([데모 앱](examples/demo-app) 참고).
 
 ```js
@@ -148,6 +150,27 @@ env:
   - name: POD_NAMESPACE
     valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
 ```
+
+### Java (Spring Boot)
+
+Spring Boot 4.2, Java 17 이상의 Spring MVC 앱은 starter 의존성만 넣으면 켜집니다(MVC가 아닌 앱은 HTTP 요청을 세지 않고 지표와 event만 보냅니다). 위와 같은 환경변수를 씁니다. 아직 Maven 저장소에 올리지 않아, 이 저장소에서 `npm run java:test`로 로컬 Maven 저장소에 설치해 씁니다([샘플 앱](packages/sdk-java/sample) 참고).
+
+```xml
+<dependency>
+  <groupId>io.github.gwangholee507</groupId>
+  <artifactId>glasspod-spring-boot-starter</artifactId>
+  <version>0.0.0</version>
+</dependency>
+```
+
+```java
+Glasspod.gauge("app.queue.length", queue::size);   // 앱 고유 값 등록
+Glasspod.counter("app.orders.created").inc();      // 누적값 등록
+Glasspod.state("app.mode", "ready");               // 상태 등록
+Glasspod.exception(error, Map.of("job", "sync"));  // 앱이 잡은 예외 보고
+```
+
+HTTP 요청과 컨트롤러에서 난 5xx 예외는 코드 없이 모읍니다. Java SDK는 자기 스레드에서 보내므로, 앱 스레드가 데드락에 걸려도 '앱 멈춤 의심'으로 보이지 않습니다([알려진 한계](docs/guides/T31.md#알려진-한계)).
 
 ## 설정
 
@@ -177,6 +200,7 @@ env:
 packages/
   protocol/    SDK–서버 프로토콜 v1 (JSON Schema, 생성한 타입, 검증)
   sdk-node/    Node.js SDK
+  sdk-java/    Java SDK, Spring Boot starter, 샘플 앱 (Maven)
 apps/
   server/      Glasspod 서버 (Express + ws, @kubernetes/client-node)
   web/         웹 화면 (React + Vite)
@@ -185,6 +209,7 @@ examples/
 deploy/
   demo/        데모 앱 매니페스트
   server/      서버 매니페스트와 RBAC
+  sample-java/ Java 샘플 앱 매니페스트
 docs/          설계 문서, 작업별 지침서, 작업 기록
 ```
 
@@ -195,6 +220,7 @@ npm run typecheck     # 타입 검사
 npm test              # 테스트 (Vitest)
 npm run format:check  # 코드 스타일 검사 (Prettier)
 npm run generate      # 프로토콜 스키마에서 타입 다시 만들기
+npm run java:test     # Java SDK 빌드와 테스트 (JDK 17 이상, Maven 3.9)
 ```
 
 ## 로드맵
@@ -211,7 +237,8 @@ npm run generate      # 프로토콜 스키마에서 타입 다시 만들기
 - [x] SDK 신원 확인(접속 IP와 Pod IP 대조, ServiceAccount 토큰)
 - [x] 전체 재시작과 롤백(바로 이전 revision)
 - [x] Host 헤더 검사(DNS rebinding 막기)
-- [ ] Spring Boot SDK, PostgreSQL 저장소
+- [x] Java SDK와 Spring Boot starter
+- [ ] PostgreSQL 저장소
 
 지표 장기 저장과 추세 분석(Prometheus의 영역), 로그 수집, 앱 상태를 원격으로 바꾸는 제어는 하지 않습니다.
 
@@ -225,7 +252,7 @@ npm run generate      # 프로토콜 스키마에서 타입 다시 만들기
 
 ## 기술 스택
 
-Node.js 22 · TypeScript · Vitest · npm workspaces · JSON Schema(Ajv) · Express + `ws` · `@kubernetes/client-node` · React + Vite · React Router · Tailwind CSS · uPlot · Docker · Kubernetes
+Node.js 22 · TypeScript · Java 17 · Spring Boot · Maven · Vitest · npm workspaces · JSON Schema(Ajv) · Express + `ws` · `@kubernetes/client-node` · React + Vite · React Router · Tailwind CSS · uPlot · Docker · Kubernetes
 
 ## 라이선스
 

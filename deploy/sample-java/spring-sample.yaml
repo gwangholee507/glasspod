@@ -1,0 +1,92 @@
+# Java SDK 확인용 샘플 앱입니다(docs/guides/T31.md, 코드는 packages/sdk-java/sample). 확인할 때만 띄웁니다.
+#   npm run java:sample:image
+#   kubectl apply -f deploy/sample-java/        # deploy/demo/와 deploy/server/ 다음에
+#   kubectl delete -f deploy/sample-java/
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spring-sample
+  namespace: glasspod-demo
+  labels:
+    app: spring-sample
+spec:
+  # 2개여야 지표 비교(design.md 7.6)를 볼 수 있습니다.
+  replicas: 2
+  selector:
+    matchLabels:
+      app: spring-sample
+  template:
+    metadata:
+      labels:
+        app: spring-sample
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: spring-sample
+          image: glasspod-spring-sample:dev
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          # Node 앱과 같은 설정입니다(design.md 8장).
+          env:
+            - name: GLASSPOD_SERVER
+              value: ws://glasspod-server.glasspod.svc.cluster.local:8080/agent
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: GLASSPOD_TOKEN_FILE
+              value: /var/run/secrets/glasspod/token
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          # /actuator/**는 http.* 지표에 들어가지 않습니다(starter 기본값).
+          readinessProbe:
+            httpGet:
+              path: /actuator/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 2
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              memory: 384Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: glasspod-token
+              mountPath: /var/run/secrets/glasspod
+              readOnly: true
+      volumes:
+        - name: glasspod-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: glasspod
+                  expirationSeconds: 600
+                  path: token
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: spring-sample
+  namespace: glasspod-demo
+  labels:
+    app: spring-sample
+spec:
+  selector:
+    app: spring-sample
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

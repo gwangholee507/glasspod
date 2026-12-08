@@ -4,6 +4,7 @@
 # 의존성과 빌드 결과는 이미지 안에서 다시 만듭니다.
 **/node_modules
 **/dist
+**/target
 **/*.tsbuildinfo
 coverage
 

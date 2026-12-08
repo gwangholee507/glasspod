@@ -441,7 +441,8 @@ export const snapshotDataSchema = {
           minimum: 0,
         },
         heapUsedBytes: {
-          description: "JavaScript 힙 사용량(바이트)입니다.",
+          description:
+            "앱 런타임이 쓰는 힙 사용량(바이트)입니다(Node는 V8 힙, Java는 JVM 힙).",
           type: "integer",
           minimum: 0,
         },

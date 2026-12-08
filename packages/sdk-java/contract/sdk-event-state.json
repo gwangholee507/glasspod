@@ -1,0 +1,10 @@
+{
+  "type": "event",
+  "seq": 3,
+  "ts": 1795000007000,
+  "level": "info",
+  "name": "state",
+  "message": "app.mode: ready -> draining",
+  "count": 1,
+  "data": { "name": "app.mode", "from": "ready", "to": "draining" }
+}

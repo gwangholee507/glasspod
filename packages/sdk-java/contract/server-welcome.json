@@ -1,0 +1,7 @@
+{
+  "type": "welcome",
+  "metricsIntervalMs": 5000,
+  "maxEventsPerMinute": 120,
+  "heartbeatIntervalMs": 15000,
+  "somethingNew": { "ignored": true }
+}

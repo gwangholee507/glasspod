@@ -1,0 +1,8 @@
+{
+  "type": "response",
+  "seq": 5,
+  "ts": 1795000009000,
+  "replyTo": "r-2",
+  "ok": false,
+  "error": "unknown action: \"threadDump\""
+}

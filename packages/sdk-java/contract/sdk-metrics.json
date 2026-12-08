@@ -1,0 +1,15 @@
+{
+  "type": "metrics",
+  "seq": 1,
+  "ts": 1795000005000,
+  "values": [
+    { "name": "runtime.heap.used_bytes", "kind": "gauge", "value": 52428800 },
+    { "name": "runtime.cpu.total_ms", "kind": "counter", "value": 1200 },
+    {
+      "name": "http.requests.duration_p99_ms",
+      "kind": "gauge",
+      "value": 12.5
+    },
+    { "name": "app.queue.length", "kind": "gauge", "value": 3 }
+  ]
+}

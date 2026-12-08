@@ -26,7 +26,9 @@
     "demo": "npm run start -w @glasspod/demo-app",
     "demo:load": "npm run load -w @glasspod/demo-app",
     "demo:image": "docker build -f examples/demo-app/Dockerfile -t glasspod-demo-app:dev .",
-    "server:image": "docker build -f apps/server/Dockerfile -t glasspod-server:dev ."
+    "server:image": "docker build -f apps/server/Dockerfile -t glasspod-server:dev .",
+    "java:test": "mvn -f packages/sdk-java/pom.xml -B install",
+    "java:sample:image": "docker build -f packages/sdk-java/sample/Dockerfile -t glasspod-spring-sample:dev packages/sdk-java"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.3",

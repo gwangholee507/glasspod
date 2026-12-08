@@ -41,7 +41,7 @@ Glasspod는 **컨테이너 안의 앱이 실제로 어떻게 돌고 있는지 �
 4. 수동 조치 3개: Pod 재시작, 트래픽에서 빼기(격리), 스케일 조정
 5. 검증용 데모 앱: 일부러 느려지거나 멈추거나 죽는 앱
 
-확장 기능: 자동 규칙, 전체 재시작, 롤백, ServiceAccount 토큰 검증, Spring Boot SDK. 확장 기능은 핵심 기능보다 먼저 만들지 않습니다. 자동 규칙(T28), 전체 재시작과 롤백(T29), ServiceAccount 토큰 검증(T30)은 만들었습니다.
+확장 기능: 자동 규칙, 전체 재시작, 롤백, ServiceAccount 토큰 검증, Spring Boot SDK. 확장 기능은 핵심 기능보다 먼저 만들지 않습니다. 자동 규칙(T28), 전체 재시작과 롤백(T29), ServiceAccount 토큰 검증(T30), Spring Boot SDK(T31)는 만들었습니다.
 
 ## 3. 결정 사항
 
@@ -58,7 +58,7 @@ Glasspod는 **컨테이너 안의 앱이 실제로 어떻게 돌고 있는지 �
 | 연결 방식 | WebSocket, 메시지는 JSON | 초안 |
 | 메시지 형식 | 7장의 프로토콜 v1 | 초안 |
 | 스키마와 타입 | JSON Schema(draft-07) 파일이 기준. json-schema-to-typescript로 TypeScript 타입을 만들고(생성한 파일은 커밋), Ajv로 검증. 자세한 내용은 `docs/guides/T02.md` | 확정 (2026-11-08) |
-| 두 번째 SDK | Spring Boot | 후보 |
+| 두 번째 SDK | Java SDK와 Spring Boot starter(`packages/sdk-java`). 코어 `glasspod-sdk`는 실행 의존성이 없고(JDK 내장 `WebSocket`, JSON 직접 작성·해석), `glasspod-spring-boot-starter`가 Spring MVC의 요청과 컨트롤러 예외를 모음. Maven, Spring Boot 4.2.0, Java 17 바이트코드. 지표 이름은 뜻이 같은 것만 Node와 함께 쓰고 `runtime.event_loop.*`는 보내지 않음. 서버·화면·프로토콜은 바꾸지 않음. 자세한 내용은 `docs/guides/T31.md` | 확정 (2026-12-08) |
 | 서버 | Node.js + TypeScript, Express + `ws` | 확정 (2026-11-05) |
 | 서버 설정과 로그 | 설정은 환경변수(`GLASSPOD_PORT` 등)로 받고 없으면 기본값을 씀. 로그는 한 줄 텍스트(`console`). 연결 규칙은 `docs/guides/T03.md` | 확정 (2026-11-08) |
 | SDK 연결 (Node) | Node 내장 `WebSocket`을 씀(의존성 추가 없음). 설정 값이 없거나 잘못되면 SDK를 끄고 경고 한 줄. 로그는 중요한 것만 표준 오류에 한 줄, 자세한 것은 `NODE_DEBUG=glasspod`. 앱 이름·버전은 `start()` 옵션. 연결 규칙은 `docs/guides/T04.md` | 확정 (2026-11-09) |
@@ -130,6 +130,13 @@ SDK가 앱을 망치면 안 됩니다. 다음을 지킵니다.
 - 앱의 종료 동작을 바꾸지 않습니다. 처리되지 않은 예외는 서버로 보낸 뒤 원래대로 종료하고, 종료 시그널(SIGTERM) 처리는 가로채지 않습니다.
   - Node SDK(2026-11-10): `process`의 `uncaughtExceptionMonitor`에서 보내고 기다리지 않습니다. 오류 출력, 종료 코드, 종료 시점이 SDK가 없을 때와 같습니다. 메시지가 운영체제의 소켓 버퍼에 들어가면 프로세스가 끝나도 운영체제가 마저 보냅니다(같은 컴퓨터에서 100KB까지 확인, `docs/guides/T06.md`). 처음 초안의 '최대 1초 대기'는 기다리는 동안 앱 코드가 계속 돌고 오류 출력의 위치가 바뀌어 쓰지 않습니다.
   - 예외(2026-11-09): Node SDK는 Node 내장 `WebSocket`을 쓰는데, 열린 연결을 `unref()`할 방법이 없어 연결된 동안에는 이벤트 루프가 비지 않습니다. 이벤트 루프가 비기를 기다려 끝나는 앱은 종료 처리에서 `glasspod.stop()`을 부릅니다. SIGTERM을 처리하지 않는 앱과 `process.exit()`를 부르는 앱은 영향이 없습니다. SDK의 타이머는 모두 `unref()`하므로 연결이 끊긴 동안에는 앱 종료를 막지 않습니다. 응답 없는 연결(7.4)을 끊은 경우에는 그 소켓이 운영체제가 정리할 때까지(리눅스 기본 약 15분) 남아 이벤트 루프를 붙잡을 수 있습니다(2026-11-12).
+
+Java SDK(2026-12-08, `docs/guides/T31.md`)는 위의 원칙을 이렇게 지킵니다.
+
+- 자기 데몬 스레드(`glasspod`) 하나에서 보내므로 앱 스레드를 막지 않고, JVM 종료도 막지 않습니다. 공개 API는 어느 것도 예외를 던지지 않습니다.
+- 처리되지 않은 예외는 앱이 둔 기본 처리기를 감싸, 먼저 보고하고(소켓에 넘길 때까지 최대 500ms) 원래 처리기를 부릅니다. 없었으면 JVM이 하던 대로 출력합니다. 스레드 하나가 끝나도 JVM은 계속 도는 일이 보통이라 `fatal`은 붙이지 않고, 다른 event처럼 묶기와 한도를 따릅니다.
+- Spring Boot 앱은 starter 의존성만 넣으면 켜지고, 웹 서버가 남은 요청을 마친 뒤(graceful shutdown) 1000으로 닫습니다. HTTP 요청은 서블릿 필터로 세며(`/actuator/**`는 뺌), 컨트롤러에서 난 예외는 응답이 5xx로 끝날 때만 `route`와 함께 보냅니다. Spring MVC가 아닌 앱(배치 등)에 넣으면 지표·event·snapshot만 보내고 HTTP 요청은 세지 않습니다.
+- **Node와 다른 점**: SDK가 앱의 요청 스레드와 따로 돌아, 앱이 데드락에 걸리거나 요청 스레드가 모두 막혀도 `metrics`와 snapshot 답은 갑니다. '앱 멈춤 의심'(7.5)은 JVM 전체가 멈출 때(긴 GC 정지 등)만 나옵니다. 스레드 상태를 보는 기능은 이후 확장입니다(11장).
 
 ### 5.2 서버
 
@@ -350,6 +357,7 @@ SDK (앱 안)                         서버
 - 보낼 값이 없어도 주기마다 빈 묶음을 보냅니다. 이것이 heartbeat입니다. Node SDK는 `runtime.*` 값이 늘 있으므로 빈 묶음이 나오지 않습니다.
 - SDK는 `welcome`을 받으면 바로 한 번 보내고 그 뒤 한 주기마다 보내며, 연결이 끝나면 멈춥니다(2026-11-12). 측정은 연결과 상관없이 이어 가므로, 다시 연결된 직후의 한 건이 끊긴 동안을 덮습니다(7.4). 주기가 1000ms보다 짧으면 1000ms로 보냅니다(2026-11-09). 서버가 이보다 짧은 주기를 정하면 '3주기째 없음'(7.5)을 셀 때 이 하한을 함께 봅니다.
 - Node SDK가 모으는 `runtime.*` 목록과 이벤트 루프 지연을 재는 방법은 `docs/guides/T05.md` 'runtime 지표'에 있습니다. 개발자가 등록하는 이름은 `app.`으로 시작해야 합니다.
+- Java SDK는 뜻이 같은 `runtime.heap.*`, `runtime.memory.*`를 같은 이름으로 보내고, `runtime.cpu.total_ms`, `runtime.gc.count`·`time_ms`(counter), `runtime.threads.live`를 더합니다. `runtime.event_loop.*`, `runtime.cpu.user_ms`·`system_ms`, `http.requests.aborted_total`은 보내지 않습니다(2026-12-08, `docs/guides/T31.md` 'runtime 지표'). 같은 이름에 다른 뜻을 담으면 지표 비교(7.6)와 규칙이 틀리기 때문입니다.
 - 응답 시간은 v1에서 SDK가 보낼 때마다 지난 전송 뒤에 끝난 요청의 p50, p99, max를 계산해 gauge로 보냅니다. 그동안 끝난 요청이 없으면 보내지 않습니다. 프로토콜 v1에 라벨이 없어 경로별 값은 보내지 않습니다.
 - Node SDK의 `http.*` 목록과 세는 기준(오류는 5xx, 응답 전에 끊긴 요청은 따로 셈)은 `docs/guides/T07.md` 'http 지표'에 있습니다(2026-11-12). `express()`를 부르지 않은 앱은 `http.*`를 보내지 않습니다.
 
@@ -379,6 +387,7 @@ SDK (앱 안)                         서버
 - 라우트에서 난 예외를 Express가 잡아 응답할 때는 Node SDK의 오류 미들웨어가 exception event로 보내며, `data.route`에 라우트 모양(예: `GET /orders/:id`, 실제 id가 아님)을 더합니다. `status`가 400~499인 오류(404, 잘못된 요청 본문 등)는 보내지 않습니다(2026-11-12).
 - 처리되지 않은 예외는 서버로 먼저 보내고 프로세스가 종료되므로, 컨테이너가 교체돼도 직전 예외가 서버에 남습니다. 이 event는 묶기와 한도를 거치지 않고 바로 보내며, 세고 있던 같은 예외의 횟수를 `count`에 더합니다. 이어서 들고 있던 event(7.4)와 세고 있던 다른 event도 함께 보냅니다. 연결이 없으면 보내지 못합니다. OOMKilled는 보낼 틈이 없지만 그 직전 metrics에 메모리(RSS, 힙)가 늘어나는 모습이 남습니다.
 - Node SDK의 공개 API, 길이 상한, 사용 실수 처리는 `docs/guides/T06.md`에 있습니다.
+- Java SDK의 예외 event도 `errorType`(클래스의 짧은 이름)과 `stack`(원인 `Caused by`까지, 50줄·8,000자 안)을 넣습니다. `route`는 Spring의 매핑 패턴(`GET /orders/{id}`)이고, 처리되지 않은 예외는 `origin: "uncaughtException"`과 `thread`를 더합니다(2026-12-08, `docs/guides/T31.md`).
 
 #### request / response (서버 → SDK → 서버)
 
@@ -398,7 +407,7 @@ SDK (앱 안)                         서버
 ```
 
 - v1의 요청은 `snapshot` 하나입니다. 등록된 상태 값, 진행 중인 요청과 경과 시간, 프로세스 정보를 돌려줍니다.
-- SDK는 답할 수 있는 요청을 `hello`의 `capabilities`로 알립니다(Node SDK는 `["snapshot"]`, 2026-11-13). 서버는 알리지 않은 요청을 보내지 않습니다. 예전 SDK는 `request`를 무시하므로, 보내면 응답 없음으로 앱 멈춤처럼 보이기 때문입니다.
+- SDK는 답할 수 있는 요청을 `hello`의 `capabilities`로 알립니다(Node SDK와 Java SDK는 `["snapshot"]`). 서버는 알리지 않은 요청을 보내지 않습니다. 예전 SDK는 `request`를 무시하므로, 보내면 응답 없음으로 앱 멈춤처럼 보이기 때문입니다.
 - `inFlight`는 시작한 순서(경과 시간이 긴 것부터)로 적습니다. `route`는 라우트 모양(`GET /orders/:id`)이고, 라우트가 정해지기 전(라우트 앞 미들웨어)이면 메서드만(`GET`) 씁니다. 실제 경로는 id와 개인 정보가 들어갈 수 있어 쓰지 않습니다. Node SDK는 `express()` 미들웨어가 센 요청 가운데 끝나지 않은 것을 100개까지 넣습니다(2026-11-13).
 - `action`은 정해진 값 목록이 없는 문자열입니다. SDK는 모르는 `action`을 받으면 `"ok": false`로 답합니다.
 - 실패하면 `"ok": false`와 `error` 필드로 이유를 돌려줍니다.
@@ -537,6 +546,26 @@ glasspod.event('app.cache.cleared', { level: 'warn' }); // 개발자가 정의�
 glasspod.stop();                                        // 연결을 닫음. 이벤트 루프가 비기를 기다려 끝나는 앱은 종료 처리에서 부름(5.1)
 ```
 
+Java(Spring Boot) 앱은 환경변수가 같고, 의존성을 넣으면 켜집니다(2026-12-08, `docs/guides/T31.md`). 아직 Maven 저장소에 올리지 않아 저장소에서 `npm run java:test`로 로컬에 설치해 씁니다.
+
+```xml
+<dependency>
+  <groupId>io.github.gwangholee507</groupId>
+  <artifactId>glasspod-spring-boot-starter</artifactId>
+  <version>0.0.0</version>
+</dependency>
+```
+
+```java
+Glasspod.gauge("app.queue.length", queue::size);       // 앱 고유 값 등록
+Glasspod.counter("app.orders.created").inc();          // 누적값 등록
+Glasspod.state("app.mode", "ready");                   // 상태 등록
+Glasspod.exception(error, Map.of("job", "sync"));      // 앱이 잡은 예외 보고
+Glasspod.event("app.cache.cleared", EventLevel.WARN, null, null);
+```
+
+Spring 속성은 `glasspod.app.name`(없으면 `spring.application.name`), `glasspod.app.version`, `glasspod.http.exclude-paths`(기본 `/actuator/**`)입니다. Spring Boot가 아닌 Java 앱은 `glasspod-sdk`만 넣고 `Glasspod.start()`와 `stop()`을 부릅니다.
+
 ## 9. 보안
 
 - **가짜 데이터 막기**: 자동 규칙은 SDK가 보낸 값을 근거로 쿠버네티스를 움직이므로, Pod인 척 접속해 가짜 값을 넣을 수 있으면 안 됩니다.
@@ -569,7 +598,7 @@ glasspod.stop();                                        // 연결을 닫음. 이
 
 ## 11. 이후 확장
 
-- Spring Boot SDK: 스레드 덤프(`threadDump` 요청), 데드락 감지, 스레드 풀·커넥션 풀 사용량
+- Java SDK: 스레드 덤프(`threadDump` 요청), 데드락 감지, 스레드 풀·커넥션 풀 사용량. 화면의 '이벤트 루프' 문구와 목록 칸을 Java 앱에 맞추기
 - 히스토그램 지표
 - PostgreSQL 저장소 어댑터: 서버 기록을 DB에 남김(3장 '서버 데이터 보관')
 - 다크 모드: 색을 정하고 웹 화면에 적용(12장)
