@@ -1,0 +1,40 @@
+# Java 데모 앱에 계속 요청을 보냅니다(docs/guides/T39.md 결정 14). Node 데모 이미지의 부하 스크립트를 그대로 씁니다.
+# 먼저 npm run demo:image로 glasspod-demo-app:dev가 있어야 합니다.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-java-load
+  namespace: glasspod-demo
+  labels:
+    app: demo-java-load
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: demo-java-load
+  template:
+    metadata:
+      labels:
+        app: demo-java-load
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: demo-java-load
+          image: glasspod-demo-app:dev
+          imagePullPolicy: IfNotPresent
+          command: ["node", "dist/load.js"]
+          env:
+            - name: LOAD_TARGET
+              value: http://demo-java:3000
+            # Node 데모의 부하(deploy/demo/load.yaml)와 같은 초당 20건입니다.
+            - name: LOAD_RPS
+              value: "20"
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false

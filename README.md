@@ -46,7 +46,7 @@ Glasspod는 앱 안에 넣은 SDK로 앱 수준의 상태를 보고, 원인을 �
 - **SDK 신원 확인**: 클러스터 안 서버는 SDK가 말한 Pod의 IP와 실제 접속 IP가 같을 때만 연결을 받습니다. 더 강하게는 SDK가 앱 Pod에 붙인 ServiceAccount 토큰(전용 audience)을 보내고 서버가 TokenReview로 검증해, 토큰이 묶인 Pod와 같을 때만 받습니다. 다른 Pod인 척 가짜 값을 넣어 판단과 자동 규칙을 움직이지 못합니다.
 - **DNS rebinding 막기**: 서버가 `Host` 헤더가 `localhost`, IP 주소, 설정으로 더한 이름이 아닌 요청을 거절합니다. 같은 컴퓨터의 다른 사이트가 `localhost:8080`을 가리키게 만들어 조치 API를 부르지 못합니다.
 - **최소 권한**: 쿠버네티스 권한은 서버만 가지며, 감시 대상 namespace로 한정한 Role을 씁니다. 브라우저는 쿠버네티스를 직접 부르지 않습니다.
-- **고장 데모 앱**: 일부러 느려지거나, 막히거나, 예외를 쏟거나, 죽거나, 메모리가 늘어나는 주문 앱으로 기능을 직접 확인할 수 있습니다.
+- **고장 데모 앱**: 일부러 느려지거나, 막히거나, 예외를 쏟거나, 죽거나, 메모리가 늘어나는 주문 앱(Node.js와 Java)으로 기능을 직접 확인할 수 있습니다.
 
 ## 동작 방식
 
@@ -119,6 +119,24 @@ curl -s -X DELETE localhost:3001/faults                     # 모두 끔
 | `POST /faults/crash` | 프로세스 종료 | |
 
 이어지는 고장은 같은 경로의 `DELETE`로 끕니다. 자세한 값 범위는 [T10 지침서](docs/guides/T10.md)에 있습니다.
+
+Java(Spring Boot) 데모 앱은 따로 띄웁니다. 관리 포트와 쓰는 법은 같고, 이벤트 루프 막힘 대신 요청 스레드 고갈이 있습니다.
+
+```bash
+npm run java:demo:image
+kubectl apply -f deploy/demo-java/    # Java 데모 Pod 3개 + Service + 부하 Pod. deploy/demo/ 다음에
+kubectl delete -f deploy/demo-java/   # 다 보면 지움
+```
+
+| 스위치 | 고장 | 값 (기본) |
+| --- | --- | --- |
+| `POST /faults/slow` | 느려짐 | `delayMs` (1500) |
+| `POST /faults/hang` | 요청 스레드 고갈 (DB 호출이 돌아오지 않음) | |
+| `POST /faults/errors` | 예외 폭주 | `perSecond` (50), `distinct` (1) |
+| `POST /faults/leak` | 메모리 증가 | `mbPerSec` (10) |
+| `POST /faults/crash` | 프로세스 종료 | `kind` (`exit`, 또는 `halt`) |
+
+매니페스트는 힙 한도(`-Xmx512m`)를 컨테이너 한도보다 크게 두어 메모리 증가가 OOMKilled로 끝납니다. `JAVA_TOOL_OPTIONS`를 빼면 `OutOfMemoryError`가 나고 프로세스는 남습니다. 시나리오마다 화면에 어떻게 보였는지는 [T39 지침서](docs/guides/T39.md)에 있습니다.
 
 ## SDK 쓰기
 
@@ -200,7 +218,7 @@ HTTP 요청과 컨트롤러에서 난 5xx 예외는 코드 없이 모읍니다. 
 packages/
   protocol/    SDK–서버 프로토콜 v1 (JSON Schema, 생성한 타입, 검증)
   sdk-node/    Node.js SDK
-  sdk-java/    Java SDK, Spring Boot starter, 샘플 앱 (Maven)
+  sdk-java/    Java SDK, Spring Boot starter, 샘플 앱, 고장 데모 앱 (Maven)
 apps/
   server/      Glasspod 서버 (Express + ws, @kubernetes/client-node)
   web/         웹 화면 (React + Vite)
@@ -210,6 +228,7 @@ deploy/
   demo/        데모 앱 매니페스트
   server/      서버 매니페스트와 RBAC
   sample-java/ Java 샘플 앱 매니페스트
+  demo-java/   Java 데모 앱과 부하 매니페스트
 docs/          설계 문서, 작업별 지침서, 작업 기록
 ```
 
@@ -238,6 +257,7 @@ npm run java:test     # Java SDK 빌드와 테스트 (JDK 17 이상, Maven 3.9)
 - [x] 전체 재시작과 롤백(바로 이전 revision)
 - [x] Host 헤더 검사(DNS rebinding 막기)
 - [x] Java SDK와 Spring Boot starter
+- [x] Java 고장 데모 앱과 시나리오 점검
 - [ ] PostgreSQL 저장소
 
 지표 장기 저장과 추세 분석(Prometheus의 영역), 로그 수집, 앱 상태를 원격으로 바꾸는 제어는 하지 않습니다.

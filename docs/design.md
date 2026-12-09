@@ -59,6 +59,7 @@ Glasspod는 **컨테이너 안의 앱이 실제로 어떻게 돌고 있는지 �
 | 메시지 형식 | 7장의 프로토콜 v1 | 초안 |
 | 스키마와 타입 | JSON Schema(draft-07) 파일이 기준. json-schema-to-typescript로 TypeScript 타입을 만들고(생성한 파일은 커밋), Ajv로 검증. 자세한 내용은 `docs/guides/T02.md` | 확정 (2026-11-08) |
 | 두 번째 SDK | Java SDK와 Spring Boot starter(`packages/sdk-java`). 코어 `glasspod-sdk`는 실행 의존성이 없고(JDK 내장 `WebSocket`, JSON 직접 작성·해석), `glasspod-spring-boot-starter`가 Spring MVC의 요청과 컨트롤러 예외를 모음. Maven, Spring Boot 4.2.0, Java 17 바이트코드. 지표 이름은 뜻이 같은 것만 Node와 함께 쓰고 `runtime.event_loop.*`는 보내지 않음. 서버·화면·프로토콜은 바꾸지 않음. 자세한 내용은 `docs/guides/T31.md` | 확정 (2026-12-08) |
+| Java 데모 앱 | Node 데모와 같은 주문 앱(`packages/sdk-java/demo`)에 바쁜 요청 스레드 수 `app.threads.busy`를 더함. 관리 포트의 API로 느려짐, 요청 스레드 고갈, 예외 폭주, 크래시 두 종류, 메모리 증가를 켜고 끔. 매니페스트 `deploy/demo-java/`는 확인할 때만 띄움. 자세한 내용은 `docs/guides/T39.md` | 확정 (2026-12-09) |
 | 서버 | Node.js + TypeScript, Express + `ws` | 확정 (2026-11-05) |
 | 서버 설정과 로그 | 설정은 환경변수(`GLASSPOD_PORT` 등)로 받고 없으면 기본값을 씀. 로그는 한 줄 텍스트(`console`). 연결 규칙은 `docs/guides/T03.md` | 확정 (2026-11-08) |
 | SDK 연결 (Node) | Node 내장 `WebSocket`을 씀(의존성 추가 없음). 설정 값이 없거나 잘못되면 SDK를 끄고 경고 한 줄. 로그는 중요한 것만 표준 오류에 한 줄, 자세한 것은 `NODE_DEBUG=glasspod`. 앱 이름·버전은 `start()` 옵션. 연결 규칙은 `docs/guides/T04.md` | 확정 (2026-11-09) |
@@ -464,6 +465,14 @@ snapshot 요청이 응답 없음(504)으로 끝난 것은 판단에 쓰지 않�
 - 크래시: 처리되지 않은 예외와 Promise 거부 모두 `fatal` event(`origin` `uncaughtException`·`unhandledRejection`)가 연결이 닫히기 전에 서버에 도착해 원인 후보 1번이 됩니다. `disconnected`(1~2초) → `restarted`(Error, exit 1). 연달아 죽으면 kubelet 대기 동안 `pod-failing`(`CrashLoopBackOff`, 두 번째 약 15초, 세 번째 약 25초).
 - OOM(초당 2MB): 약 45초 뒤 힙 강조, 약 110초 뒤 `OOMKilled`(137)로 `restarted`. SIGKILL이라 SDK는 마지막 event를 보내지 못해 원인 후보는 그 전 event뿐이고, 단서는 메모리 그래프입니다. 컨테이너 메모리 한도에 닿는 것은 힙 한도가 아니라 RSS라, 화면은 RSS 그래프를 가리킵니다(5.3, 2026-12-04 `docs/guides/T36.md`).
 - 서버 재시작: SDK가 7~8초 안에 다시 붙고, 끊긴 동안 보낼 차례가 된 event는 원래 `ts`로 도착합니다. 앞의 기록은 사라지고(D1), 쿠버네티스 재시작 정보는 다시 `restarted`로 보입니다.
+
+Java 시나리오 점검(2026-12-09, `docs/guides/T39.md`): 같은 서버에 Java 데모 앱(Pod 3개, 부하 초당 20건)을 붙여 확인했습니다. 서버·화면·SDK는 바꾸지 않았습니다.
+
+- 느려짐과 예외 폭주는 Node 데모와 같이 판단 `ok` 그대로이고 약 20~30초 뒤 지표 비교에 드러납니다.
+- 요청 스레드 고갈: SDK는 자기 스레드로 `metrics`를 보내 `stalled`가 나오지 않습니다. 약 16초에 readiness 실패로 `not-ready`, 앱이 등록한 `app.threads.busy`·큐 길이가 강조되고, snapshot의 `inFlight`에 오래된 요청이 보입니다.
+- 크래시: 처리되지 않은 예외 뒤 `System.exit`이면 그 예외가 원인 후보 1번입니다. `Runtime.halt`는 error 후보가 없습니다. SIGTERM으로 끝난 JVM은 종료 코드 143이라 'Error'로 재시작한 것으로 보입니다.
+- OOM: 힙 한도가 컨테이너 한도보다 크면 Node와 같이 `OOMKilled`(137)입니다. JVM 기본 힙 한도에서는 `OutOfMemoryError`가 event로 오고, 앱이 살아 있으면 판단은 `ok`이며 힙 강조로 보입니다.
+- 부하만 있는 15분 동안 지표 비교 오탐은 없었습니다(Pod마다 힙 20~32MB).
 
 침묵 시간은 판단용 시계(5.2)로 잽니다(2026-12-01, `docs/guides/T35.md`). 그 전에는 벽시계로 재서, 노드 시계가 앞으로 뛰면 멀쩡한 Pod가 모두 다음 metrics까지 `stalled`가 되고 자동 규칙이 `for`를 기다리지 않고 발동했으며, 뒤로 뛰면 진짜 멈춤을 뛴 만큼 늦게 알아챘습니다. T27에서 본 점프의 원인은 Docker Desktop을 켠 것이 아니라 맥 잠자기였습니다(VM이 멈췄다 깨어나며 벽시계만 맞춰짐). 시계가 뛰면 화면의 'N초째'와 그래프의 X축은 벽시계라 그만큼 어긋나거나 끊깁니다.
 

@@ -1,0 +1,98 @@
+# Java 데모 앱입니다(docs/guides/T39.md, 코드는 packages/sdk-java/demo). 확인할 때만 띄웁니다.
+#   npm run java:demo:image
+#   kubectl apply -f deploy/demo-java/        # deploy/demo/(namespace와 부하 이미지)와 deploy/server/ 다음에
+#   kubectl delete -f deploy/demo-java/
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-java
+  namespace: glasspod-demo
+  labels:
+    app: demo-java
+spec:
+  # 여러 개여야 '한 Pod만 이상함'(지표 비교, design.md 7.6)을 볼 수 있습니다.
+  replicas: 3
+  selector:
+    matchLabels:
+      app: demo-java
+  template:
+    metadata:
+      labels:
+        app: demo-java
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: demo-java
+          image: glasspod-java-demo:dev
+          imagePullPolicy: IfNotPresent
+          ports:
+            # 관리 포트(3001, 고장 스위치)는 127.0.0.1에만 열려 여기에 적지 않습니다. kubectl port-forward로 씁니다.
+            - name: http
+              containerPort: 3000
+          env:
+            - name: GLASSPOD_SERVER
+              value: ws://glasspod-server.glasspod.svc.cluster.local:8080/agent
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: GLASSPOD_TOKEN_FILE
+              value: /var/run/secrets/glasspod/token
+            # 힙 한도를 메모리 한도(384Mi)보다 크게 둡니다. 메모리 증가(leak)가 컨테이너 OOMKilled로 끝납니다.
+            # 이 줄을 빼면 JVM 기본(약 126MiB)이라 OutOfMemoryError가 나고 프로세스는 남습니다(docs/guides/T39.md 결정 2).
+            - name: JAVA_TOOL_OPTIONS
+              value: -Xmx512m
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          # 앱 요청과 같은 스레드 풀을 지나므로 요청 스레드가 모두 막히면 준비 안 됨이 됩니다.
+          # /actuator/**는 http.* 지표에 들어가지 않습니다(starter 기본값).
+          readinessProbe:
+            httpGet:
+              path: /actuator/health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 1
+            failureThreshold: 2
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              memory: 384Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: glasspod-token
+              mountPath: /var/run/secrets/glasspod
+              readOnly: true
+      volumes:
+        - name: glasspod-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: glasspod
+                  expirationSeconds: 600
+                  path: token
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo-java
+  namespace: glasspod-demo
+  labels:
+    app: demo-java
+spec:
+  selector:
+    app: demo-java
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http

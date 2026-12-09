@@ -28,6 +28,7 @@
     <module>glasspod-sdk</module>
     <module>glasspod-spring-boot-starter</module>
     <module>sample</module>
+    <module>demo</module>
   </modules>
 
   <properties>
