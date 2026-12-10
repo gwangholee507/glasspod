@@ -152,6 +152,8 @@ export interface PodListMetrics {
   httpP99Ms?: number;
   // http.requests.errors_total의 최근 60초 증가량 합(서버가 받은 시각 기준)
   http5xxPerMinute?: number;
+  // runtime.gc.time_ms(GC에 쓴 시간, ms)의 최근 60초 증가량 합. Java SDK만 보냅니다(docs/guides/T40.md).
+  gcTimeMsPerMinute?: number;
 }
 
 // 같은 Deployment의 다른 Pod보다 눈에 띄게 높은 값입니다(docs/guides/T34.md 결정 1, 2, 11).

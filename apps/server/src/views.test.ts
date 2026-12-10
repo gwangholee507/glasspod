@@ -176,6 +176,39 @@ describe("listMetrics", () => {
     ).toEqual({ http5xxPerMinute: 0 });
   });
 
+  it("sums the GC time of the last minute while the counter is fresh", () => {
+    const increases = {
+      "runtime.gc.time_ms": [
+        { steadyAt: STEADY - 61_000, increase: 500 },
+        { steadyAt: STEADY - 30_000, increase: 8 },
+        { steadyAt: STEADY - 5_000, increase: 4 },
+      ],
+    };
+    const counter: LatestValue = { ...gauge(900), kind: "counter" };
+    expect(
+      listMetrics(
+        app({ "runtime.gc.time_ms": counter }, increases),
+        STEADY,
+        FRESH_MS,
+      ),
+    ).toEqual({ gcTimeMsPerMinute: 12 });
+    expect(
+      listMetrics(
+        app(
+          {
+            "runtime.gc.time_ms": {
+              ...counter,
+              receivedSteadyAt: STEADY - FRESH_MS - 1,
+            },
+          },
+          increases,
+        ),
+        STEADY,
+        FRESH_MS,
+      ),
+    ).toEqual({});
+  });
+
   it("leaves out values older than three metrics periods", () => {
     // 요청이 끊긴 Pod는 요청 p99를 더 받지 않아 마지막 값이 오래됩니다(docs/guides/T34.md 결정 4).
     const stale = (value: number): LatestValue => ({

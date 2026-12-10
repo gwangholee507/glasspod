@@ -26,6 +26,7 @@ import {
   formatOutlierValue,
   outlierLine,
   podSentence,
+  runtimeCell,
   timeLabel,
 } from "../view/podText.js";
 import {
@@ -241,6 +242,7 @@ function PodCard({
   const outlierOf = (metric: string): PodOutlier | undefined =>
     outliers.find((outlier) => outlier.metric === metric);
   const line = outlierLine(outliers);
+  const runtime = runtimeCell(item);
   return (
     <Link
       to={podLink(item.pod, namespace)}
@@ -286,9 +288,14 @@ function PodCard({
       {item.sdk !== undefined && (
         <dl className="mt-2.5 grid grid-cols-3 gap-2">
           <Metric
-            label="루프 p99"
-            value={formatMs(metrics.eventLoopP99Ms)}
-            outlier={outlierOf(OUTLIER_METRIC.eventLoopP99Ms)}
+            label={runtime.label}
+            value={runtime.value}
+            title={runtime.title}
+            outlier={
+              runtime.outlierMetric === undefined
+                ? undefined
+                : outlierOf(runtime.outlierMetric)
+            }
           />
           <Metric
             label="힙"

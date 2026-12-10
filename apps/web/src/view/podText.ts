@@ -123,6 +123,44 @@ export function formatMegabytes(bytes: number | undefined): string {
   return `${integerFormat.format(Math.round(bytes / BYTES_PER_MB))} MB`;
 }
 
+// 분당 밀리초(GC에 쓴 시간)입니다. 없으면 '—'.
+export function formatMsPerMinute(value: number | undefined): string {
+  return value === undefined ? "—" : `${formatMs(value)}/분`;
+}
+
+// ── 런타임에 따라 다른 것(docs/guides/T40.md) ──
+
+// SDK가 hello에 알린 언어로 가릅니다(예: java@0.0.0). 지표가 있는지로 가르지 않습니다.
+// 멈춘 Pod는 값이 오래돼 목록 지표에서 빠지기 때문입니다.
+export function isJava(item: PodItem | undefined): boolean {
+  return item?.sdk?.sdk.startsWith("java@") === true;
+}
+
+// 목록과 격리된 Pod 화면의 첫 지표 칸입니다. 런타임이 앱을 멈추게 한 정도를 보입니다.
+export interface RuntimeCell {
+  label: string;
+  value: string;
+  // 마우스를 올리면 보이는 설명입니다.
+  title?: string;
+  // 지표 비교(T34)가 이 칸을 칠할 때의 지표 이름입니다. GC 시간은 비교하지 않아 없습니다.
+  outlierMetric?: string;
+}
+
+// Node는 이벤트 루프 지연 p99, 이벤트 루프가 없는 Java는 GC에 쓴 시간입니다.
+export function runtimeCell(item: PodItem): RuntimeCell {
+  return isJava(item)
+    ? {
+        label: "GC",
+        value: formatMsPerMinute(item.metrics.gcTimeMsPerMinute),
+        title: "최근 1분 동안 GC에 쓴 시간",
+      }
+    : {
+        label: "루프 p99",
+        value: formatMs(item.metrics.eventLoopP99Ms),
+        outlierMetric: OUTLIER_METRIC.eventLoopP99Ms,
+      };
+}
+
 // ── 지표 비교(docs/guides/T34.md 결정 11, 15~17) ──
 
 // 비교한 값의 이름입니다. 서버(apps/server/src/outliers.ts)와 같은 문자열입니다(웹은 protocol에서 타입만 가져옴).
@@ -237,9 +275,13 @@ export function podSentence(item: PodItem, now: number): string {
           : `컨테이너를 띄우지 못함 (${item.reason ?? "이유 없음"})`;
       case "stalled": {
         const from = item.sdk?.lastMetricsAt ?? item.sdk?.connectedAt;
+        // Java SDK는 앱과 다른 스레드라 metrics가 끊기면 대개 JVM 전체가 멈춘 것입니다(T40).
+        const suspect = isJava(item)
+          ? "JVM 멈춤 의심"
+          : "이벤트 루프 막힘 의심";
         return from === undefined
-          ? "metrics 없음 · 이벤트 루프 막힘 의심"
-          : `metrics ${formatDuration(now - from)}째 없음 · 이벤트 루프 막힘 의심`;
+          ? `metrics 없음 · ${suspect}`
+          : `metrics ${formatDuration(now - from)}째 없음 · ${suspect}`;
       }
       case "disconnected": {
         const at = item.sdk?.disconnectedAt;

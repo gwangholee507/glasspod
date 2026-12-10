@@ -11,6 +11,16 @@ describe("snapshotErrorText", () => {
     );
   });
 
+  it("does not mention the event loop for a Java app", () => {
+    expect(snapshotErrorText("no-response", true)).toBe(
+      "앱이 5초 안에 답하지 않았습니다. JVM이 멈췄을 수 있습니다(긴 GC 정지 등).",
+    );
+    // 다른 오류는 언어와 상관없습니다.
+    expect(snapshotErrorText("not-connected", true)).toBe(
+      "SDK가 연결되어 있지 않습니다.",
+    );
+  });
+
   it("treats unknown codes as not reaching the server", () => {
     expect(snapshotErrorText("network-error")).toBe(
       "서버에 닿지 못했습니다 (network-error).",

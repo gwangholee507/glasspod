@@ -14,8 +14,8 @@ import {
   useState,
 } from "react";
 import {
-  FIXED_CHARTS,
   chooseFourthChart,
+  fixedCharts,
   refreshDelayMs,
   restartChartMetric,
 } from "../view/detailView.js";
@@ -69,7 +69,8 @@ function chartsFor(
     detail?.item.outliers?.map((outlier) => outlier.metric),
     restartChartMetric(detail?.item),
   );
-  return fourth === undefined ? [...FIXED_CHARTS] : [...FIXED_CHARTS, fourth];
+  const fixed = fixedCharts(detail?.item);
+  return fourth === undefined ? fixed : [...fixed, fourth];
 }
 
 interface Runner {

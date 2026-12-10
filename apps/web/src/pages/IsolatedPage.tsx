@@ -26,6 +26,7 @@ import {
   formatMegabytes,
   formatMs,
   outlierLabel,
+  runtimeCell,
 } from "../view/podText.js";
 
 export function IsolatedPage() {
@@ -199,7 +200,7 @@ function IsolatedCard({
         )}
         {item.sdk !== undefined && (
           <dl className="grid w-full grid-cols-3 gap-2 sm:w-auto sm:grid-cols-[repeat(3,7.5rem)]">
-            <Metric label="루프 p99" value={formatMs(metrics.eventLoopP99Ms)} />
+            <Metric {...runtimeCell(item)} />
             <Metric label="힙" value={formatMegabytes(metrics.heapUsedBytes)} />
             <Metric label="요청 p99" value={formatMs(metrics.httpP99Ms)} />
           </dl>
@@ -223,9 +224,20 @@ function Chip({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
+function Metric({
+  label,
+  value,
+  title,
+}: {
+  label: string;
+  value: string;
+  title?: string | undefined;
+}) {
   return (
-    <div className="rounded-md border border-line bg-white px-2 py-1.5">
+    <div
+      title={title}
+      className="rounded-md border border-line bg-white px-2 py-1.5"
+    >
       <dt className="text-[11px] text-slate-500">{label}</dt>
       <dd className="font-mono text-xs text-slate-800">{value}</dd>
     </div>

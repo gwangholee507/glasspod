@@ -9,7 +9,9 @@ import { describe, expect, it } from "vitest";
 import {
   chartSeries,
   chooseFourthChart,
+  fixedCharts,
   formatDisplayValue,
+  fourthChartOptions,
   metricUnit,
   nearestValueIndex,
   podFacts,
@@ -315,6 +317,17 @@ describe("whatHappened", () => {
     expect(whatHappened(detail(), noSdk).rows[0]).not.toHaveProperty("note");
   });
 
+  it("explains exit code 143 on the restart row", () => {
+    const { rows } = whatHappened(
+      detail(),
+      item({ restart: { at: 40_000, reason: "Error", exitCode: 143 } }),
+    );
+    expect(rows.find((row) => row.kind === "restart")).toMatchObject({
+      title: "Error (exit 143) → 컨테이너 재시작",
+      note: "종료 코드 143은 보통 종료 신호(SIGTERM)를 받고 끝났다는 뜻입니다.",
+    });
+  });
+
   it("keeps info causes and adds no note for other restarts", () => {
     const ready = event({ level: "info", name: "state" });
     // 종료 코드가 137이어도 이유가 OOMKilled가 아니면 그대로입니다.
@@ -533,6 +546,52 @@ describe("chooseFourthChart", () => {
   });
 });
 
+describe("fixedCharts", () => {
+  const java = item({
+    sdk: {
+      connected: true,
+      instanceId: NEW,
+      sdk: "java@0.0.0",
+      instanceSince: 45_000,
+      connectedAt: 45_000,
+      missed: 0,
+    },
+  });
+  const names = (target: PodItem | undefined) =>
+    fixedCharts(target).map((chart) => chart.name);
+
+  it("draws event loop lag for Node and GC time for Java in the middle", () => {
+    expect(names(item())).toEqual([
+      "runtime.heap.used_bytes",
+      "runtime.event_loop.lag_p99_ms",
+      "http.requests.duration_p99_ms",
+    ]);
+    expect(fixedCharts(java)[1]).toEqual({
+      name: "runtime.gc.time_ms",
+      title: "GC 시간",
+      unit: "msPerMinute",
+    });
+    // 상세를 받기 전에는 Node와 같습니다.
+    expect(names(undefined)).toEqual(names(item()));
+  });
+
+  it("does not offer the GC time again as the fourth chart", () => {
+    const value = (name: string) => ({
+      name,
+      kind: "counter" as const,
+      value: 1,
+      ts: 1,
+      receivedAt: 1,
+    });
+    expect(
+      fourthChartOptions([
+        value("runtime.gc.time_ms"),
+        value("runtime.gc.count"),
+      ]).map((option) => option.name),
+    ).toEqual(["runtime.gc.count"]);
+  });
+});
+
 describe("metricUnit and formatDisplayValue", () => {
   it.each([
     ["app.orders.processed", "counter", "perMinute"],
@@ -548,6 +607,7 @@ describe("metricUnit and formatDisplayValue", () => {
     expect(formatDisplayValue(1240, "ms")).toBe("1,240 ms");
     expect(formatDisplayValue(2.5, "perMinute")).toBe("2.5/분");
     expect(formatDisplayValue(600, "perMinute")).toBe("600/분");
+    expect(formatDisplayValue(1240, "msPerMinute")).toBe("1,240 ms/분");
     expect(formatDisplayValue(1.234, "number")).toBe("1.23");
     expect(formatDisplayValue(null, "number")).toBe("—");
   });

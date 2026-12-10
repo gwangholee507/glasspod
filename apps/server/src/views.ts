@@ -45,11 +45,16 @@ export const LIST_METRIC_NAMES = {
   heapLimitBytes: "runtime.heap.limit_bytes",
   httpP99Ms: "http.requests.duration_p99_ms",
 } as const satisfies Record<
-  keyof Omit<PodListMetrics, "http5xxPerMinute">,
+  keyof Omit<PodListMetrics, "http5xxPerMinute" | "gcTimeMsPerMinute">,
   string
 >;
-// 5xx/분은 이 counter의 최근 60초 증가량 합입니다.
+// 5xx/분과 GC 시간/분은 이 counter들의 최근 60초 증가량 합입니다(GC는 docs/guides/T40.md).
 export const HTTP_ERRORS_COUNTER = "http.requests.errors_total";
+export const GC_TIME_COUNTER = "runtime.gc.time_ms";
+const LIST_COUNTER_NAMES = {
+  http5xxPerMinute: HTTP_ERRORS_COUNTER,
+  gcTimeMsPerMinute: GC_TIME_COUNTER,
+} as const;
 
 // 목록 지표입니다. 지금 instance가 그 지표를 보내지 않았거나, 받은 지 freshMs보다 지났으면 필드가 없습니다
 // (docs/guides/T34.md 결정 4). freshMs는 '앱 멈춤 의심'과 같은 3 × max(주기, 1000ms)입니다.
@@ -73,13 +78,14 @@ export function listMetrics(
       metrics[field] = value.value;
     }
   }
-  const errors = app.values.get(HTTP_ERRORS_COUNTER);
-  if (errors !== undefined && errors.receivedSteadyAt >= since) {
-    metrics.http5xxPerMinute = recentIncrease(
-      app,
-      HTTP_ERRORS_COUNTER,
-      steadyNow,
-    );
+  for (const [field, name] of Object.entries(LIST_COUNTER_NAMES) as [
+    keyof typeof LIST_COUNTER_NAMES,
+    string,
+  ][]) {
+    const value = app.values.get(name);
+    if (value !== undefined && value.receivedSteadyAt >= since) {
+      metrics[field] = recentIncrease(app, name, steadyNow);
+    }
   }
   return metrics;
 }

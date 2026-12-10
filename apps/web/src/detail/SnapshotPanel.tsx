@@ -11,6 +11,7 @@ import {
   formatDuration,
   formatMegabytes,
   formatMs,
+  isJava,
 } from "../view/podText.js";
 import {
   IN_FLIGHT_SHOWN,
@@ -140,7 +141,7 @@ function SnapshotBodyView({
     return (
       <div className="rounded-lg bg-warning-wash px-3 py-2">
         <p className="text-sm text-warning-ink">
-          {snapshotErrorText(asked.result.error)}
+          {snapshotErrorText(asked.result.error, isJava(item))}
         </p>
         <p className="mt-0.5 font-mono text-xs text-slate-500">
           {asked.result.status === 0

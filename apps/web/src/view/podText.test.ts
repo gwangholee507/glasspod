@@ -12,6 +12,7 @@ import {
   outlierLine,
   outlierSentence,
   podSentence,
+  runtimeCell,
   statusTone,
   timeLabel,
 } from "./podText.js";
@@ -196,6 +197,34 @@ describe("outliers", () => {
   });
 });
 
+describe("runtimeCell", () => {
+  it("Node는 루프 p99를 보이고 지표 비교가 그 칸을 칠함", () => {
+    expect(
+      runtimeCell(item({ sdk: sdk(), metrics: { eventLoopP99Ms: 31 } })),
+    ).toEqual({
+      label: "루프 p99",
+      value: "31 ms",
+      outlierMetric: "runtime.event_loop.lag_p99_ms",
+    });
+  });
+
+  it("Java는 최근 1분의 GC 시간을 보임", () => {
+    const java = sdk({ sdk: "java@0.0.0" });
+    expect(
+      runtimeCell(item({ sdk: java, metrics: { gcTimeMsPerMinute: 12 } })),
+    ).toEqual({
+      label: "GC",
+      value: "12 ms/분",
+      title: "최근 1분 동안 GC에 쓴 시간",
+    });
+    // 값이 오래돼 빠져도 칸 이름은 그대로입니다.
+    expect(runtimeCell(item({ sdk: java }))).toMatchObject({
+      label: "GC",
+      value: "—",
+    });
+  });
+});
+
 describe("podSentence", () => {
   it("멈춤 의심은 마지막 metrics(없으면 연결 시각)부터 센 시간", () => {
     expect(
@@ -219,6 +248,19 @@ describe("podSentence", () => {
         NOW,
       ),
     ).toBe("metrics 16초째 없음 · 이벤트 루프 막힘 의심");
+  });
+
+  it("Java Pod의 멈춤 의심은 이벤트 루프 대신 JVM을 말함", () => {
+    expect(
+      podSentence(
+        item({
+          status: "stalled",
+          severity: "critical",
+          sdk: sdk({ sdk: "java@0.0.0", lastMetricsAt: NOW - 18_000 }),
+        }),
+        NOW,
+      ),
+    ).toBe("metrics 18초째 없음 · JVM 멈춤 의심");
   });
 
   it("재시작은 쿠버네티스 종료 이유와 종료 코드, 없으면 새 instance", () => {

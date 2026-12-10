@@ -13,8 +13,16 @@ const ERROR_TEXT: Record<SnapshotErrorCode, string> = {
   "invalid-response": "SDK의 답이 형식에 맞지 않습니다.",
 };
 
+// Java에는 이벤트 루프가 없고, SDK는 앱과 다른 스레드에서 답합니다(docs/guides/T40.md 결정 9).
+const JAVA_NO_RESPONSE =
+  "앱이 5초 안에 답하지 않았습니다. JVM이 멈췄을 수 있습니다(긴 GC 정지 등).";
+
 // 오류 코드를 문장으로 바꿉니다. 모르는 코드(network-error, proxy-error 등)는 서버에 닿지 못한 것으로 씁니다.
-export function snapshotErrorText(code: string): string {
+// java는 물은 Pod가 Java 앱인지입니다(podText.ts의 isJava).
+export function snapshotErrorText(code: string, java = false): string {
+  if (java && code === "no-response") {
+    return JAVA_NO_RESPONSE;
+  }
   return Object.hasOwn(ERROR_TEXT, code)
     ? ERROR_TEXT[code as SnapshotErrorCode]
     : `서버에 닿지 못했습니다 (${code}).`;

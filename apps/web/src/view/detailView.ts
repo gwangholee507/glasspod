@@ -21,6 +21,8 @@ import {
   firstOkChanges,
   formatMegabytes,
   formatMs,
+  formatMsPerMinute,
+  isJava,
   statusTone,
 } from "./podText.js";
 import type { Tone } from "./podText.js";
@@ -129,6 +131,14 @@ export function oomNote(
       ? "컨테이너 메모리 한도와"
       : `컨테이너 메모리 한도 ${formatMegabytes(limit)}와`;
   return `OOMKilled는 SIGKILL이라 앱은 죽는 순간의 event를 보내지 못합니다. 지표의 ${RSS_METRIC}(RSS) 그래프를 ${against} 견줘 보세요.`;
+}
+
+// 종료 코드 143(128 + SIGTERM 15)인 재시작 줄의 안내입니다. JVM은 SIGTERM을 받고 정상으로 끝나도 143이라
+// 쿠버네티스에 Error로 남습니다(docs/guides/T40.md 결정 2, 10). 언어와 상관없이 붙입니다.
+function sigtermNote(item: PodItem): string | undefined {
+  return item.restart?.exitCode === 143
+    ? "종료 코드 143은 보통 종료 신호(SIGTERM)를 받고 끝났다는 뜻입니다."
+    : undefined;
 }
 
 // 원인 후보의 순서(1부터)입니다. 서버가 고른 순서(error 먼저, 늦은 것 먼저)를 그대로 씁니다.
@@ -247,7 +257,7 @@ export function whatHappened(
   if (restart?.reason !== undefined) {
     const exit =
       restart.exitCode === undefined ? "" : ` (exit ${restart.exitCode})`;
-    const note = oomNote(detail, item);
+    const note = oomNote(detail, item) ?? sigtermNote(item);
     rows.push({
       key: `restart/${restart.at}`,
       at: restart.at,
@@ -337,7 +347,8 @@ export function whatHappened(
 
 // ── 그래프(결정 2, 15~18) ──
 
-export type MetricUnit = "megabytes" | "ms" | "perMinute" | "number";
+export type MetricUnit =
+  "megabytes" | "ms" | "msPerMinute" | "perMinute" | "number";
 
 export interface ChartSpec {
   name: string;
@@ -348,19 +359,39 @@ export interface ChartSpec {
 export const HEAP_LIMIT_METRIC = "runtime.heap.limit_bytes";
 export const HTTP_ERRORS_METRIC = "http.requests.errors_total";
 
-// 고정 그래프 3개입니다(결정 2).
-export const FIXED_CHARTS: readonly ChartSpec[] = [
-  { name: "runtime.heap.used_bytes", title: "힙 사용", unit: "megabytes" },
-  {
-    name: "runtime.event_loop.lag_p99_ms",
-    title: "이벤트 루프 p99",
-    unit: "ms",
-  },
-  { name: "http.requests.duration_p99_ms", title: "요청 p99", unit: "ms" },
-];
+const HEAP_CHART: ChartSpec = {
+  name: "runtime.heap.used_bytes",
+  title: "힙 사용",
+  unit: "megabytes",
+};
+const EVENT_LOOP_CHART: ChartSpec = {
+  name: "runtime.event_loop.lag_p99_ms",
+  title: "이벤트 루프 p99",
+  unit: "ms",
+};
+// counter라 분당 값으로 그립니다.
+const GC_CHART: ChartSpec = {
+  name: "runtime.gc.time_ms",
+  title: "GC 시간",
+  unit: "msPerMinute",
+};
+const HTTP_CHART: ChartSpec = {
+  name: "http.requests.duration_p99_ms",
+  title: "요청 p99",
+  unit: "ms",
+};
 
+// 고정 그래프 3개입니다(결정 2). 가운데는 런타임이 앱을 멈추게 한 정도라
+// Node는 이벤트 루프 지연, Java는 GC 시간입니다(docs/guides/T40.md 결정 1).
+export function fixedCharts(item: PodItem | undefined): ChartSpec[] {
+  return [HEAP_CHART, isJava(item) ? GC_CHART : EVENT_LOOP_CHART, HTTP_CHART];
+}
+
+// 네 번째 그래프에서 빼는 지표입니다. 가운데 두 지표는 한 런타임만 보내므로 함께 빼도 됩니다.
 const FIXED_NAMES = new Set([
-  ...FIXED_CHARTS.map((chart) => chart.name),
+  ...[HEAP_CHART, EVENT_LOOP_CHART, GC_CHART, HTTP_CHART].map(
+    (chart) => chart.name,
+  ),
   HEAP_LIMIT_METRIC,
 ]);
 
@@ -441,6 +472,7 @@ export function toDisplayValue(value: number, unit: MetricUnit): number {
   switch (unit) {
     case "megabytes":
       return value / BYTES_PER_MB;
+    case "msPerMinute":
     case "perMinute":
       return value * 60;
     default:
@@ -468,6 +500,8 @@ export function formatDisplayValue(
       return `${integerFormat.format(Math.round(value))} MB`;
     case "ms":
       return formatMs(value);
+    case "msPerMinute":
+      return formatMsPerMinute(value);
     case "perMinute":
       return `${value < 10 ? value.toFixed(1) : integerFormat.format(Math.round(value))}/분`;
     case "number":
