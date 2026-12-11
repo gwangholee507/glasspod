@@ -3,6 +3,7 @@
 # 이미지를 다시 만들면 kubectl -n glasspod rollout restart deployment/glasspod-server로 새 Pod를 띄웁니다.
 # 노트북에서 API를 부를 때는 kubectl -n glasspod port-forward service/glasspod-server 8080:8080입니다(D4).
 # 자동 규칙은 rules.yaml의 ConfigMap glasspod-rules를 볼륨으로 붙여 읽습니다(docs/guides/T28.md 결정 1).
+# 기록은 기본이 메모리이고, Secret glasspod-store를 만들면 PostgreSQL에 둡니다(docs/guides/T32.md).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -19,7 +20,7 @@ metadata:
   labels:
     app: glasspod-server
 spec:
-  # 서버는 SDK 연결과 기록을 메모리에 들고 있습니다(D1). 둘이 뜨면 SDK 연결이 나뉘므로 하나만 둡니다.
+  # 서버는 SDK 연결과 Pod의 지금 상태를 메모리에 들고 있습니다(D1). 둘이 뜨면 SDK 연결이 나뉘므로 하나만 둡니다.
   replicas: 1
   # 새 Pod를 띄우기 전에 예전 Pod를 먼저 끝냅니다. 롤링 업데이트는 잠깐 서버가 둘이 됩니다.
   strategy:
@@ -75,12 +76,18 @@ spec:
             # (포트·스킴·와일드카드 없이). kubectl port-forward로 여는 지금은 필요 없습니다.
             # - name: GLASSPOD_ALLOWED_HOSTS
             #   value: glasspod.example.com
+          # 기록을 PostgreSQL에 둘 때만 만드는 Secret입니다(docs/guides/T32.md 결정 16). 없으면 메모리에 둡니다.
+          # GLASSPOD_STORE=postgres와 GLASSPOD_DATABASE_URL을 넣습니다. 만들거나 지운 뒤에는 rollout restart합니다.
+          envFrom:
+            - secretRef:
+                name: glasspod-store
+                optional: true
           volumeMounts:
             # 폴더째 붙입니다. subPath로 파일 하나만 붙이면 ConfigMap을 바꿔도 파일이 바뀌지 않습니다.
             - name: rules
               mountPath: /etc/glasspod/rules
               readOnly: true
-          # readiness만 둡니다. 서버는 기록을 메모리에 들고 있어 재시작하면 사라지므로 쿠버네티스가 재시작하지 않게 합니다
+          # readiness만 둡니다. 서버는 상태(저장소가 메모리면 기록도)를 메모리에 들고 있어 재시작하면 사라지므로 쿠버네티스가 재시작하지 않게 합니다
           # (2026-11-14 사용자 결정). 준비되기 전에는 Service가 SDK 연결을 보내지 않습니다.
           # 서버는 포트를 열기까지 약 1초 걸립니다(client-node 불러오기). 그 전에 묻지 않게 2초 기다려
           # 시작할 때마다 'Readiness probe failed' 경고가 남지 않게 합니다.

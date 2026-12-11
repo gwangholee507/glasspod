@@ -27,8 +27,10 @@ import { RuleEngine } from "./rule-engine.js";
 import { RulesSource } from "./rules-file.js";
 import { STATUS_INTERVAL_MS, StatusMonitor } from "./status-monitor.js";
 import { MemoryStore } from "./store/memory.js";
+import { describeDatabase, PostgresStore } from "./store/postgres.js";
 import { StreamHub } from "./stream.js";
-import type { Store, StoreKind } from "./store/store.js";
+import type { Store } from "./store/store.js";
+import { describeStoreError } from "./store/write-queue.js";
 import { ClusterWatcher } from "./watch.js";
 import { loadWebFiles } from "./web.js";
 import type { WebFiles } from "./web.js";
@@ -86,17 +88,34 @@ function createAgentVerifier(): AgentVerifier | undefined {
   }
 }
 
-function createStore(kind: StoreKind): Store {
-  switch (kind) {
+// 저장소를 만듭니다. postgres는 접속해 테이블을 만든 뒤에 돌려주고, 실패하면 서버를 끝냅니다(docs/guides/T32.md 결정 6).
+async function createStore(): Promise<Store> {
+  switch (config.store) {
     case "memory":
       return new MemoryStore();
+    case "postgres": {
+      // loadConfig가 postgres면 접속 주소를 요구합니다.
+      const url = config.databaseUrl as string;
+      const where = { store: "postgres", ...describeDatabase(url) };
+      try {
+        const postgres = await PostgresStore.connect(url);
+        log.info("store ready", where);
+        return postgres;
+      } catch (error) {
+        log.error("store unavailable", {
+          ...where,
+          detail: describeStoreError(error),
+        });
+        process.exit(1);
+      }
+    }
   }
 }
 
 // hello를 받아들인 SDK 연결 목록입니다. HTTP API가 여기서 연결을 찾아 request를 보냅니다.
 const agents = new AgentRegistry();
 // SDK에서 받은 기록(지표·event·연결)과 지워진 Pod를 30분 들고 있는 저장소입니다.
-const store = createStore(config.store);
+const store = await createStore();
 // 판단용 시각은 같은 시계끼리만 견줄 수 있으므로 하나를 만들어 모두에게 줍니다(docs/guides/T35.md 결정 5, 7).
 const clock = createClock({
   onPause: (skippedMs) => {
@@ -275,12 +294,19 @@ function shutdown(signal: NodeJS.Signals): void {
   rulesSource.stop();
   // 열린 SSE 응답이 있으면 server.close()가 끝나지 않으므로 먼저 닫습니다.
   streams.closeAll();
-  for (const client of agentServer.clients) {
-    client.close(CLOSE_GOING_AWAY, "server shutting down");
-  }
+  // SDK 연결이 닫힐 때 '연결 끊김'을 저장하므로, 모두 닫힌 뒤에 저장소를 닫습니다(docs/guides/T32.md 결정 15).
+  const agentsClosed = Promise.all(
+    [...agentServer.clients].map(
+      (client) =>
+        new Promise<void>((resolve) => {
+          client.once("close", () => resolve());
+          client.close(CLOSE_GOING_AWAY, "server shutting down");
+        }),
+    ),
+  );
   agentServer.close();
   server.close(() => {
-    void store.close().finally(() => process.exit(0));
+    void agentsClosed.then(() => store.close()).finally(() => process.exit(0));
   });
 
   setTimeout(() => {

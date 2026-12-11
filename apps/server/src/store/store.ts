@@ -1,6 +1,7 @@
 // 서버가 SDK에서 받은 기록과 지워진 Pod를 보관하는 저장소의 인터페이스입니다(design.md 3장 '서버 데이터 보관').
-// 어댑터는 운영자가 GLASSPOD_STORE로 고릅니다. 1차 범위는 메모리 어댑터(memory.ts)뿐입니다.
-// DB 어댑터(T32)도 붙일 수 있게 모든 메서드는 Promise를 돌려줍니다. 규칙은 docs/guides/T11.md에 있습니다.
+// 어댑터는 운영자가 GLASSPOD_STORE로 고릅니다. 메모리(memory.ts, 기본)와 PostgreSQL(postgres.ts)이 있습니다.
+// 모든 메서드는 Promise를 돌려줍니다. 규칙은 docs/guides/T11.md와 T32.md에 있고,
+// 두 어댑터는 같은 계약 테스트(contract.test.shared.ts)를 통과합니다.
 // 저장소는 받은 기록을 고치지 않고, 돌려준 기록도 부르는 쪽이 고치지 않습니다.
 import type {
   ActionItem,
@@ -13,12 +14,25 @@ import type {
 } from "@glasspod/protocol";
 import type { PodSummary } from "../cluster.js";
 
-// GLASSPOD_STORE가 받는 값입니다. postgres는 T32에서 더합니다.
-export const STORE_KINDS = ["memory"] as const;
+// GLASSPOD_STORE가 받는 값입니다.
+export const STORE_KINDS = ["memory", "postgres"] as const;
 export type StoreKind = (typeof STORE_KINDS)[number];
 
 // 기록을 들고 있는 시간입니다. 서버가 받은 시각(지워진 Pod는 지워진 시각)부터 셉니다.
 export const RETENTION_MS = 30 * 60_000;
+
+// Pod 하나에 들고 있는 기록 수의 상한입니다. 지표는 주기 하한(1초)이면 30분에 1,800건입니다.
+export const MAX_METRICS_PER_POD = 2_000;
+export const MAX_EVENTS_PER_POD = 500;
+export const MAX_CONNECTIONS_PER_POD = 500;
+// 판단은 1초마다 바뀔 수 있어 30분이면 1,800건이 될 수 있습니다. 오래된 것부터 버립니다(docs/guides/T14.md 결정 3).
+export const MAX_STATUS_CHANGES_PER_POD = 500;
+// 쿠버네티스 Event는 같은 것을 바꿔 끼우므로 Pod마다 몇십 개를 넘지 않습니다(docs/guides/T19.md 결정 8).
+export const MAX_KUBE_EVENTS_PER_POD = 200;
+// 조치 기록은 Pod별이 아니라 서버 전체에서 이만큼 남깁니다(docs/guides/T21.md 결정 3).
+export const MAX_ACTIONS = 1_000;
+// 자동 규칙 기록도 서버 전체에서 이만큼 남깁니다(docs/guides/T28.md 결정 17).
+export const MAX_RULE_FIRINGS = 1_000;
 
 export interface StoredMetric {
   name: string;
@@ -107,7 +121,7 @@ export interface KubeEventRecord {
 }
 
 // 조치 기록입니다(docs/guides/T21.md 결정 3, 10). HTTP 본문과 같은 모양이라 그 타입을 그대로 씁니다.
-// 30분 정리(prune)에서 빠지고, 서버 전체에서 최근 몇 건(메모리 어댑터는 1,000건)만 남깁니다.
+// 30분 정리(prune)에서 빠지고, 서버 전체에서 최근 MAX_ACTIONS건만 남깁니다.
 export type ActionRecord = ActionItem;
 
 // 조치 기록을 거르는 조건입니다. 둘 다 주면 둘 다 맞는 것만입니다.
@@ -118,7 +132,7 @@ export interface ActionQuery {
 }
 
 // 자동 규칙 기록입니다(docs/guides/T28.md 결정 17). HTTP 본문과 같은 모양입니다.
-// 조치 기록처럼 30분 정리에서 빠지고, 서버 전체에서 최근 몇 건(메모리 어댑터는 1,000건)만 남깁니다.
+// 조치 기록처럼 30분 정리에서 빠지고, 서버 전체에서 최근 MAX_RULE_FIRINGS건만 남깁니다.
 export type RuleFiringRecord = RuleFiring;
 
 // 규칙 기록을 거르는 조건입니다. 둘 다 주면 둘 다 맞는 것만입니다.

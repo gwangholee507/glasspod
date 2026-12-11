@@ -85,3 +85,53 @@ describe("loadConfig agent verify", () => {
     }
   });
 });
+
+describe("loadConfig store", () => {
+  it("uses memory by default and does not read a database url", () => {
+    expect(loadConfig({}).store).toBe("memory");
+    expect(
+      loadConfig({ GLASSPOD_DATABASE_URL: "postgres://a:b@db/x" }).databaseUrl,
+    ).toBeUndefined();
+  });
+
+  it("takes a postgres url when the store is postgres", () => {
+    for (const url of [
+      "postgres://glasspod:pw@127.0.0.1:5432/glasspod",
+      "postgresql://glasspod:pw@db/glasspod?sslmode=require",
+    ]) {
+      const config = loadConfig({
+        GLASSPOD_STORE: "postgres",
+        GLASSPOD_DATABASE_URL: url,
+      });
+      expect(config.databaseUrl).toBe(url);
+    }
+  });
+
+  it("does not start without a url", () => {
+    expect(() => loadConfig({ GLASSPOD_STORE: "postgres" })).toThrow(
+      "GLASSPOD_DATABASE_URL is required",
+    );
+  });
+
+  it("does not start with another kind of url, and does not repeat it", () => {
+    for (const url of ["mysql://root:hunter2@db/x", "hunter2"]) {
+      let message = "";
+      try {
+        loadConfig({
+          GLASSPOD_STORE: "postgres",
+          GLASSPOD_DATABASE_URL: url,
+        });
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message).toContain("must be a postgres://");
+      expect(message).not.toContain("hunter2");
+    }
+  });
+
+  it("does not start with an unknown store", () => {
+    expect(() => loadConfig({ GLASSPOD_STORE: "mysql" })).toThrow(
+      "GLASSPOD_STORE must be one of: memory, postgres",
+    );
+  });
+});

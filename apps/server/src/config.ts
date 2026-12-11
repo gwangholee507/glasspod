@@ -23,8 +23,10 @@ export interface ServerConfig {
   agentVerify: AgentVerifyMode | undefined;
   // 신원을 토큰으로 확인할 때 받을 토큰의 audience입니다. 앱 Pod의 projected 토큰 audience와 같아야 합니다(docs/guides/T30.md 결정 1, 8).
   tokenAudience: string;
-  // 기록을 둘 저장소입니다(docs/guides/T11.md). 지금은 memory뿐입니다.
+  // 기록을 둘 저장소입니다(docs/guides/T11.md). memory(기본) 또는 postgres(docs/guides/T32.md)입니다.
   store: StoreKind;
+  // PostgreSQL 접속 주소입니다. store가 postgres일 때만 있습니다. 비밀번호가 들어 있으므로 로그에 쓰지 않습니다.
+  databaseUrl: string | undefined;
   // 자동 규칙 파일(YAML)의 경로입니다. 없으면 규칙이 꺼져 있습니다(docs/guides/T28.md 결정 1).
   // 클러스터에서는 ConfigMap glasspod-rules를 붙인 /etc/glasspod/rules/rules.yaml입니다.
   rulesFile: string | undefined;
@@ -139,6 +141,20 @@ function readTokenAudience(env: Env): string {
   return value;
 }
 
+// PostgreSQL 접속 주소를 읽습니다. 비밀번호가 들어 있으므로 오류 문구에 값을 넣지 않습니다.
+function readDatabaseUrl(env: Env): string {
+  const name = "GLASSPOD_DATABASE_URL";
+  const value = readOptionalText(env, name);
+  if (value === undefined) {
+    throw new Error(`${name} is required when GLASSPOD_STORE is postgres`);
+  }
+  const protocol = URL.canParse(value) ? new URL(value).protocol : undefined;
+  if (protocol !== "postgres:" && protocol !== "postgresql:") {
+    throw new Error(`${name} must be a postgres:// or postgresql:// URL`);
+  }
+  return value;
+}
+
 // 정해진 값 가운데 하나를 읽습니다. 없으면 undefined, 목록에 없는 값이면 시작하지 않습니다.
 function readOptionalChoice<T extends string>(
   env: Env,
@@ -179,6 +195,8 @@ export function loadConfig(env: Env): ServerConfig {
     "GLASSPOD_NAMESPACES",
     "glasspod-demo",
   );
+  const store =
+    readOptionalChoice(env, "GLASSPOD_STORE", STORE_KINDS) ?? "memory";
   return {
     port: readInteger(env, "GLASSPOD_PORT", 8080, 1, 65535),
     // 범위는 프로토콜 스키마(welcome)와 같습니다.
@@ -214,7 +232,8 @@ export function loadConfig(env: Env): ServerConfig {
       AGENT_VERIFY_MODES,
     ),
     tokenAudience: readTokenAudience(env),
-    store: readOptionalChoice(env, "GLASSPOD_STORE", STORE_KINDS) ?? "memory",
+    store,
+    databaseUrl: store === "postgres" ? readDatabaseUrl(env) : undefined,
     rulesFile: readOptionalText(env, "GLASSPOD_RULES_FILE"),
     webDir: readOptionalText(env, "GLASSPOD_WEB_DIR"),
     allowedHosts: readAllowedHosts(env),

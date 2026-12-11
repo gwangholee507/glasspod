@@ -33,7 +33,7 @@ COPY apps/web/public apps/web/public
 COPY apps/web/src apps/web/src
 RUN npm run build -w @glasspod/web
 
-# 2단계: 서버가 실행할 때 쓰는 의존성만 설치합니다(express, ws, @kubernetes/client-node, ajv).
+# 2단계: 서버가 실행할 때 쓰는 의존성만 설치합니다(express, ws, @kubernetes/client-node, ajv, js-yaml, pg).
 FROM ${NODE_IMAGE} AS deps
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./

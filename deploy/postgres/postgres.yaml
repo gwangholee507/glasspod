@@ -1,0 +1,106 @@
+# 확인용·개발용 PostgreSQL입니다(docs/guides/T32.md). 서버의 기록을 DB에 둘 때만 씁니다(기본은 메모리).
+# 먼저 Secret glasspod-store를 만듭니다. 비밀번호는 커밋하지 않습니다(docs/guides/T32.md '쓰는 법').
+# glasspod namespace(deploy/server/00-namespace.yaml)의 Pod Security Standards restricted에 맞춥니다.
+# kubectl delete -f로 지워도 기록이 든 PVC(data-glasspod-postgres-0)는 남습니다.
+apiVersion: v1
+kind: Service
+metadata:
+  name: glasspod-postgres
+  namespace: glasspod
+  labels:
+    app: glasspod-postgres
+spec:
+  selector:
+    app: glasspod-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: glasspod-postgres
+  namespace: glasspod
+  labels:
+    app: glasspod-postgres
+spec:
+  serviceName: glasspod-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: glasspod-postgres
+  template:
+    metadata:
+      labels:
+        app: glasspod-postgres
+    spec:
+      # DB는 쿠버네티스 API를 부르지 않습니다.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # 공식 이미지의 postgres 사용자입니다.
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          # 태그가 다시 만들어져도 바뀌지 않게 digest로 고정합니다(2026-11-24 빌드).
+          image: postgres:17-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              value: glasspod
+            - name: POSTGRES_DB
+              value: glasspod
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: glasspod-store
+                  key: POSTGRES_PASSWORD
+            # 볼륨 바로 아래가 아니라 하위 폴더에 둡니다. initdb는 자기가 만든 빈 폴더가 필요합니다.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            # 루트 파일 시스템이 읽기 전용이라 소켓과 임시 파일을 둘 곳을 줍니다.
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            exec:
+              # -h로 TCP를 확인합니다. 처음 초기화하는 동안의 임시 서버는 TCP를 받지 않습니다.
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "glasspod"]
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi

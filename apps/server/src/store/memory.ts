@@ -3,6 +3,15 @@
 import type { PodRef } from "@glasspod/protocol";
 import { log } from "../log.js";
 import { podKey, podLabel } from "../pod-key.js";
+import {
+  MAX_ACTIONS,
+  MAX_CONNECTIONS_PER_POD,
+  MAX_EVENTS_PER_POD,
+  MAX_KUBE_EVENTS_PER_POD,
+  MAX_METRICS_PER_POD,
+  MAX_RULE_FIRINGS,
+  MAX_STATUS_CHANGES_PER_POD,
+} from "./store.js";
 import type {
   ActionQuery,
   ActionRecord,
@@ -19,19 +28,6 @@ import type {
   Store,
   StoreStats,
 } from "./store.js";
-
-// Pod 하나에 들고 있는 기록 수의 상한입니다. 지표는 주기 하한(1초)이면 30분에 1,800건입니다.
-export const MAX_METRICS_PER_POD = 2_000;
-export const MAX_EVENTS_PER_POD = 500;
-export const MAX_CONNECTIONS_PER_POD = 500;
-// 판단은 1초마다 바뀔 수 있어 30분이면 1,800건이 될 수 있습니다. 오래된 것부터 버립니다(docs/guides/T14.md 결정 3).
-export const MAX_STATUS_CHANGES_PER_POD = 500;
-// 쿠버네티스 Event는 같은 것을 바꿔 끼우므로 Pod마다 몇십 개를 넘지 않습니다(docs/guides/T19.md 결정 8).
-export const MAX_KUBE_EVENTS_PER_POD = 200;
-// 조치 기록은 Pod별이 아니라 서버 전체에서 이만큼 남깁니다(docs/guides/T21.md 결정 3).
-export const MAX_ACTIONS = 1_000;
-// 자동 규칙 기록도 서버 전체에서 이만큼 남깁니다(docs/guides/T28.md 결정 17).
-export const MAX_RULE_FIRINGS = 1_000;
 
 type LimitedKind =
   "metrics" | "events" | "connections" | "statusChanges" | "kubeEvents";

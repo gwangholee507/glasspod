@@ -205,7 +205,8 @@ HTTP 요청과 컨트롤러에서 난 5xx 예외는 코드 없이 모읍니다. 
 | `GLASSPOD_METRICS_INTERVAL_MS` | `5000` | SDK의 metrics 전송 주기 |
 | `GLASSPOD_MAX_EVENTS_PER_MINUTE` | `120` | SDK가 1분에 보낼 수 있는 event 수 |
 | `GLASSPOD_HEARTBEAT_INTERVAL_MS` | `15000` | 서버 heartbeat 주기 |
-| `GLASSPOD_STORE` | `memory` | 기록 저장소 (지금은 `memory`만) |
+| `GLASSPOD_STORE` | `memory` | 기록 저장소. `memory`는 서버를 다시 시작하면 사라지고, `postgres`는 남음. 보관 기간(30분, 조치·규칙 기록은 최근 1,000건)은 같음 |
+| `GLASSPOD_DATABASE_URL` | 없음 | `postgres`일 때 필수. `postgres://사용자:비밀번호@호스트:5432/DB`. 클러스터에서는 Secret `glasspod-store`에 넣음([T32 지침서](docs/guides/T32.md)의 '쓰는 법', 확인용 PostgreSQL은 [deploy/postgres](deploy/postgres/postgres.yaml)) |
 | `GLASSPOD_RULES_FILE` | 없음 (자동 규칙 꺼짐) | 자동 규칙 YAML 파일. 클러스터에서는 ConfigMap `glasspod-rules`([deploy/server/rules.yaml](deploy/server/rules.yaml))를 붙인 파일이고 5초마다 다시 읽음 |
 | `GLASSPOD_WEB_DIR` | 없음 (화면 없이 API만) | 서버가 함께 제공할 웹 화면 빌드 결과 폴더(`apps/web/dist`). 폴더가 아니거나 `index.html`이 없으면 시작하지 않음. 서버 이미지는 `/app/apps/web/dist`를 줌 |
 | `GLASSPOD_ALLOWED_HOSTS` | 없음 | `localhost`와 IP 주소 말고 HTTP 요청의 `Host` 헤더로 받을 이름(쉼표로 여러 개, 소문자, 포트·스킴·와일드카드 없음). Ingress나 Service 이름으로 화면을 열 때 더함. `/health`와 SDK의 `/agent`는 보지 않음 |
@@ -227,6 +228,7 @@ examples/
 deploy/
   demo/        데모 앱 매니페스트
   server/      서버 매니페스트와 RBAC
+  postgres/    확인용·개발용 PostgreSQL 매니페스트
   sample-java/ Java 샘플 앱 매니페스트
   demo-java/   Java 데모 앱과 부하 매니페스트
 docs/          설계 문서, 작업별 지침서, 작업 기록
@@ -259,7 +261,7 @@ npm run java:test     # Java SDK 빌드와 테스트 (JDK 17 이상, Maven 3.9)
 - [x] Java SDK와 Spring Boot starter
 - [x] Java 고장 데모 앱과 시나리오 점검
 - [x] Java 앱에 맞춘 화면(GC 시간, 멈춤 문장, 종료 코드 143 안내)
-- [ ] PostgreSQL 저장소
+- [x] PostgreSQL 저장소(서버를 다시 시작해도 기록이 남음)
 
 지표 장기 저장과 추세 분석(Prometheus의 영역), 로그 수집, 앱 상태를 원격으로 바꾸는 제어는 하지 않습니다.
 
