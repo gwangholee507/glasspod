@@ -24,6 +24,10 @@ export const AGENT_PATH = "/agent";
 
 // 메시지 하나의 최대 크기입니다. ws 기본값(100MiB)은 너무 커서 줄입니다. 넘으면 ws가 1009로 연결을 닫습니다.
 const MAX_MESSAGE_BYTES = 1024 * 1024;
+// 메시지 하나를 나눠 보낼 수 있는 조각 수입니다. 조각마다 큰 수신 버퍼가 함께 붙들릴 수 있어 ws 기본값(16,384)이면
+// 연결 하나로 서버 메모리가 바닥날 수 있습니다(GHSA-rx28-c24h-x234). Java SDK(JDK 내장 WebSocket)는 16KiB씩
+// 나눠 1MiB 메시지가 65조각이고, Node SDK는 나누지 않습니다. 넘으면 ws가 1008로 연결을 닫습니다.
+const MAX_MESSAGE_FRAGMENTS = 128;
 // 연결한 뒤 이 시간 안에 hello가 없으면 거절합니다.
 const HELLO_TIMEOUT_MS = 10_000;
 // reject를 보낸 뒤 닫을 때 쓰는 WebSocket 종료 코드입니다(1008: 정책 위반).
@@ -44,6 +48,7 @@ export function attachAgentServer(
     server,
     path: AGENT_PATH,
     maxPayload: MAX_MESSAGE_BYTES,
+    maxFragments: MAX_MESSAGE_FRAGMENTS,
   });
   agentServer.on("connection", (socket, request) =>
     handleConnection(socket, request, config, agents, apps, verifier),

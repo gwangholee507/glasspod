@@ -184,3 +184,37 @@ describe("agent identity", () => {
     );
   });
 });
+
+describe("agent message fragments", () => {
+  // hello 하나를 여러 조각으로 나눠 보냅니다.
+  async function sendInFragments(count: number) {
+    verdict = { verified: true };
+    const { port } = server.address() as AddressInfo;
+    const client = new WebSocket(`ws://127.0.0.1:${port}${AGENT_PATH}`);
+    clients.push(client);
+    const received: unknown[] = [];
+    client.on("message", (data) => received.push(JSON.parse(String(data))));
+    client.on("error", () => {});
+    await once(client, "open");
+    for (let i = 0; i < count; i++) {
+      const fin = i === count - 1;
+      // 마지막 조각에 남은 글자를 모두 담습니다.
+      client.send(fin ? hello.slice(i) : hello.charAt(i), { fin });
+    }
+    return { client, received };
+  }
+
+  it("accepts a message split as much as the Java SDK splits 1MiB", async () => {
+    const { received } = await sendInFragments(65);
+    await vi.waitFor(() => expect(received).toHaveLength(1));
+    expect(received[0]).toMatchObject({ type: "welcome" });
+  });
+
+  it("closes a connection that splits a message into too many pieces", async () => {
+    const { client, received } = await sendInFragments(129);
+    const [code] = await once(client, "close");
+    expect(code).toBe(1008);
+    expect(received).toEqual([]);
+    expect(agents.get(pod)).toBeUndefined();
+  });
+});
