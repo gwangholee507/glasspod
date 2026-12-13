@@ -5,7 +5,7 @@
 import { isIPv4, isIPv6 } from "node:net";
 import type { RequestHandler } from "express";
 import type { ApiErrorBody } from "@glasspod/protocol";
-import { log } from "./log.js";
+import { createDistinctWarn } from "./distinct-log.js";
 
 // 설정 없이 늘 허용하는 호스트 이름입니다.
 const ALWAYS_ALLOWED_NAME = "localhost";
@@ -15,9 +15,6 @@ const MAX_HOST_HEADER_LENGTH = 255;
 // DNS 라벨입니다. 영문 소문자·숫자·하이픈, 하이픈으로 시작하거나 끝나지 않고 63자까지입니다.
 const LABEL_PATTERN = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 const PORT_PATTERN = /^[0-9]{1,5}$/;
-// 거절 로그는 서로 다른 Host를 이 수만큼만 남깁니다(결정 10). 로그 한 줄에 쓰는 Host는 이 길이까지입니다.
-const MAX_LOGGED_HOSTS = 20;
-const MAX_LOGGED_HOST_LENGTH = 100;
 
 export interface ParsedHost {
   // 소문자로 바꾼 이름입니다. IPv6는 대괄호와 포트를 뗀 주소입니다.
@@ -99,29 +96,7 @@ export function isAllowedHost(
 // 같은 Host의 거절은 처음 한 번만 로그에 남깁니다(결정 10).
 export function hostGuard(extraHosts: readonly string[] = []): RequestHandler {
   const extra = new Set(extraHosts);
-  const logged = new Set<string>();
-  let limitNoticed = false;
-
-  const note = (raw: string | undefined, remote: string | undefined): void => {
-    const key = (raw ?? "").slice(0, MAX_LOGGED_HOST_LENGTH);
-    if (logged.has(key)) {
-      return;
-    }
-    if (logged.size >= MAX_LOGGED_HOSTS) {
-      if (!limitNoticed) {
-        limitNoticed = true;
-        log.warn("host not allowed: further rejections are not logged", {
-          limit: MAX_LOGGED_HOSTS,
-        });
-      }
-      return;
-    }
-    logged.add(key);
-    log.warn("host not allowed", {
-      host: raw === undefined ? "(none)" : key,
-      remote,
-    });
-  };
+  const warn = createDistinctWarn("host not allowed", "host");
 
   return (request, response, next) => {
     const raw = request.headers.host;
@@ -130,7 +105,7 @@ export function hostGuard(extraHosts: readonly string[] = []): RequestHandler {
       next();
       return;
     }
-    note(raw, request.socket.remoteAddress);
+    warn(raw ?? "(none)", { remote: request.socket.remoteAddress });
     const body: ApiErrorBody = {
       error: "host-not-allowed",
       detail:

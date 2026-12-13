@@ -1,4 +1,5 @@
 // SDK의 WebSocket 연결(/agent)을 받습니다(design.md 7.1).
+// 브라우저의 페이지가 연 접속은 열리기 전에 403으로 거절합니다(origin-check.ts, T38).
 // 첫 메시지로 hello를 받아 welcome 또는 reject로 답하고, 그 뒤 메시지는 검증만 합니다.
 // 신원 확인이 켜져 있으면 hello의 Pod가 접속 IP(T25) 또는 ServiceAccount 토큰(T30)과 맞는 것을 확인한 뒤에 welcome을 보냅니다(identity.ts).
 // hello에 실린 토큰은 handshake.ts가 떼어 내므로, 이 파일의 hello(연결 목록과 저장소에 들어가는 값)에는 토큰이 없습니다.
@@ -18,6 +19,7 @@ import type { RejectReason } from "./handshake.js";
 import type { AgentVerifier } from "./identity.js";
 import { log } from "./log.js";
 import type { LogFields } from "./log.js";
+import { createOriginCheck } from "./origin-check.js";
 import type { AppStates } from "./pods.js";
 
 export const AGENT_PATH = "/agent";
@@ -49,6 +51,8 @@ export function attachAgentServer(
     path: AGENT_PATH,
     maxPayload: MAX_MESSAGE_BYTES,
     maxFragments: MAX_MESSAGE_FRAGMENTS,
+    // 신원 확인 방식과 상관없이 늘 검사합니다.
+    verifyClient: createOriginCheck(),
   });
   agentServer.on("connection", (socket, request) =>
     handleConnection(socket, request, config, agents, apps, verifier),

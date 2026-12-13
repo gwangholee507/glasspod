@@ -2,6 +2,10 @@
 // 필드를 없애거나 의미를 바꿀 때만 올립니다.
 export const PROTOCOL_VERSION = 1;
 
+// /agent에 붙는 SDK가 보내는 접속 헤더 이름입니다(design.md 7.1). 브라우저의 WebSocket은 임의 헤더를 붙이지 못하므로,
+// 서버는 Origin이 붙은 접속 가운데 이 헤더가 있는 것만 받습니다(docs/guides/T38.md). 값은 보지 않습니다.
+export const AGENT_SDK_HEADER = "glasspod-sdk";
+
 // 메시지 타입은 schema/*.schema.json에서 만든 것입니다(npm run generate).
 export type * from "./generated/sdk-message.js";
 export type * from "./generated/server-message.js";

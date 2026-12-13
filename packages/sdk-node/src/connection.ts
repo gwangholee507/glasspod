@@ -2,9 +2,15 @@
 // 연결 → hello → welcome을 거쳐 연결된 상태가 되고, 끊기면 재연결 간격대로 다시 붙습니다.
 // 연결된 동안 서버 메시지(heartbeat 등)가 오래 없으면 응답 없는 연결로 보고 끊습니다(T08).
 // 연결된 동안 받은 request는 onRequest로 넘기고, 답은 send()로 보냅니다(T09).
+// 접속에는 Glasspod-Sdk 헤더를 붙입니다(T38). 앱이 undici의 setGlobalOrigin을 쓰면 Origin이 함께 가는데,
+// 서버는 Origin만 있고 이 헤더가 없는 접속을 브라우저로 보고 거절합니다.
 // Node 내장 WebSocket(undici)을 씁니다. 동작상의 제약은 docs/guides/T04.md '내장 WebSocket의 제약'과
 // docs/guides/T08.md '사전 확인'에 있습니다.
-import { PROTOCOL_VERSION, parseServerMessage } from "@glasspod/protocol";
+import {
+  AGENT_SDK_HEADER,
+  PROTOCOL_VERSION,
+  parseServerMessage,
+} from "@glasspod/protocol";
 import type {
   HelloMessage,
   PodRef,
@@ -130,7 +136,10 @@ export class Connection {
     debug(`connecting to ${this.label}`);
     let socket: WebSocket;
     try {
-      socket = new WebSocket(this.options.serverUrl);
+      // headers 옵션은 표준 WebSocket에는 없고 Node(undici)에 있습니다.
+      socket = new WebSocket(this.options.serverUrl, {
+        headers: { [AGENT_SDK_HEADER]: "node" },
+      });
     } catch (error) {
       // 주소는 설정에서 검사하므로 여기 올 일은 없지만, 오더라도 재연결 간격대로 다시 시도합니다.
       this.end(`cannot create WebSocket: ${describeError(error)}`);

@@ -77,6 +77,7 @@ Glasspod는 **컨테이너 안의 앱이 실제로 어떻게 돌고 있는지 �
 | 저장소 구성 | npm workspaces 모노레포, ESM만 사용. 패키지 이름은 `@glasspod/protocol`, `@glasspod/sdk`, `@glasspod/server`, `@glasspod/web`, `@glasspod/demo-app`. 자세한 내용은 `docs/guides/T01.md` | 확정 (2026-11-05) |
 | 1차 범위 | 2장의 핵심 기능. 자동 규칙은 확장 기능 | 확정 (2026-11-05) |
 | SDK 신원 확인 | 서버는 `hello`의 Pod를 쿠버네티스에서 본 IP(`status.podIP`·`podIPs`)와 접속 IP가 같을 때만 받음. 새 Pod는 SDK가 Pod IP보다 먼저 붙어서 `welcome`을 최대 5초 늦춤. 클러스터 안 서버는 기본으로 켜고 밖은 끔(`GLASSPOD_AGENT_VERIFY=pod-ip`·`off`). 확인할 방법이 없으면(감시하지 않는 namespace, Pod 목록을 받지 못함) 거절. 자세한 내용은 9장과 `docs/guides/T25.md`. T30에서 ServiceAccount 토큰 방식을 더함: `GLASSPOD_AGENT_VERIFY=token`이면 SDK가 `hello`에 실은 projected 토큰(audience `glasspod`)을 서버가 TokenReview로 검증해 토큰에 묶인 Pod와 `hello`의 Pod를 맞추고 접속 IP는 보지 않음. 코드 기본값은 그대로(클러스터 안 `pod-ip`)이고 `deploy/server/server.yaml`이 `token`을 씀. 거절 이유 `token-missing`·`token-invalid`·`token-pod-mismatch`. 자세한 내용은 9장과 `docs/guides/T30.md` | 확정 (2026-12-03, 토큰 2026-12-07) |
+| `/agent`의 브라우저 연결 막기 | 서버는 `/agent` 접속에 `Origin` 헤더가 있고 `Glasspod-Sdk` 헤더가 없으면 접속 단계에서 403으로 거절함. 브라우저는 `Origin`을 늘 붙이고 임의 헤더는 붙이지 못함. Node SDK는 `Glasspod-Sdk`를 늘 보냄(앱이 undici의 `setGlobalOrigin`을 쓰면 SDK도 `Origin`을 보내게 되기 때문). 신원 확인 방식과 상관없이 검사하고 끄는 설정은 없음. 자세한 내용은 7.1, 9장, `docs/guides/T38.md` | 확정 (2026-12-13) |
 | 서버 데이터 보관 | 저장소 어댑터를 두고 운영자가 환경변수 `GLASSPOD_STORE`로 `memory`(기본)와 `postgres` 중에 고름. 두 어댑터의 보관 규칙은 같음: Pod별 최근 30분(서버가 받은 시각 기준), 지워진 Pod의 마지막 요약도 30분 동안 남김, Pod에 대한 쿠버네티스 Event도 30분(같은 Event는 횟수만 갱신, T19), 조치 기록(T21)과 자동 규칙 기록(T28)은 30분 정리에서 빼고 서버 전체에서 최근 1,000건씩. 상한은 Pod당 event 500건·지표 2,000건·연결 기록 500건·판단 변화 500건·쿠버네티스 Event 200개·지표 이름 200개. 메모리는 서버가 다시 시작되면 사라지고, PostgreSQL은 남음. 상태 판단에 쓰는 지금 상태(연결, instance, 마지막 값, `seq`)는 어느 쪽이든 서버 메모리에 따로 둠(5.2). PostgreSQL 어댑터(드라이버 `pg`)는 접속 주소를 `GLASSPOD_DATABASE_URL`로 받고, 기록 종류마다 테이블 하나(거르고 정렬하는 값은 칸, 기록 전체는 `jsonb`)를 시작할 때 없으면 만듦. 시작할 때 접속하지 못하면 서버가 뜨지 않고, 도는 중에 끊기면 서버는 계속 돌며 그동안의 기록은 버림(목록·판단·SSE는 그대로, 기록을 읽는 API는 500). 서버는 어느 저장소든 하나만 띄움. 자세한 내용은 `docs/guides/T11.md`, `docs/guides/T32.md` | 확정 (2026-11-14, 2026-12-11 PostgreSQL) |
 | 상태 판단 | 서버가 1초마다 Pod마다 SDK 신호와 쿠버네티스 Pod 상태를 합쳐 9가지 가운데 하나로 판단함(7.5): 종료됨, Pod 이상, 앱 멈춤 의심, 연결 끊김, 재시작, 준비 안 됨, 시작 중, SDK 없음, 정상. 앱 멈춤 의심은 연결이 열렸는데 metrics가 `3 × max(주기, 1초)` 동안 없을 때. 재시작은 30분 동안 남기고, 원인 후보로 쿠버네티스 종료 이유와 직전 instance의 event 5개(error 먼저)를 찾음. 판단이 바뀌면 로그 한 줄. 쿠버네티스에서 지워진 Pod의 SDK 연결이 남아 있으면 서버가 닫음. 지표로 하는 판단(6장 2단계)은 들어 있지 않음. 자세한 내용은 `docs/guides/T13.md` | 확정 (2026-11-14) |
 | 지표 비교 | 서버가 1초마다 같은 namespace·Deployment의 Pod끼리 지표를 비교해 눈에 띄게 높은 Pod를 찾음(7.6). 판단(7.5)과 따로 목록 항목의 `outliers`로 내보내고, 화면은 주의로 '지금 볼 것'에 넣고 지표 칸을 칠함. 비교하는 값은 이벤트 루프 p99, 힙 사용, 요청 p99, 5xx/분, 예외/분, 앱이 등록한 gauge(`app.*`). 다른 Pod 값의 중앙값의 2배 이상이고 최소 차이 이상인 상태가 15초(지표 3주기) 이어지면 켜고 15초 이어서 아니면 끔. 3주기보다 오래된 값은 비교와 목록 지표에서 뺌. 자세한 내용은 `docs/guides/T34.md` | 확정 (2026-11-25) |
@@ -268,6 +269,8 @@ SDK (앱 안)                         서버
   |  <------------------  request  |  개발자가 상세 화면을 열 때
   |  response ------------------>  |
 ```
+
+접속(`connect`) 조건(2026-12-13, `docs/guides/T38.md`): SDK는 `Origin` 헤더를 보내지 않거나, 보낸다면 `Glasspod-Sdk` 헤더를 함께 보냅니다(값은 보지 않음). 서버는 `Origin`만 있는 접속을 브라우저로 보고 WebSocket을 열기 전에 HTTP 403으로 거절합니다(9장). Node SDK는 `Glasspod-Sdk: node`를 늘 보내고, Java SDK(JDK 내장 WebSocket)는 `Origin`을 보내지 않습니다. `Origin`을 기본으로 보내는 라이브러리로 다른 언어의 SDK를 만들면 이 헤더를 더해야 합니다.
 
 ### 7.2 공통 규칙
 
@@ -598,8 +601,12 @@ Spring 속성은 `glasspod.app.name`(없으면 `spring.application.name`), `glas
 - **DNS rebinding 막기**: 로그인이 없는 API(D4)를 같은 컴퓨터의 다른 사이트가 부르지 못하게, 서버가 HTTP 요청의 `Host` 헤더를 검사합니다(2026-12-06, `docs/guides/T37.md`). 공격자의 이름이 `localhost:8080`(port-forward)을 가리키게 하면 브라우저가 그 사이트와 서버를 같은 출처로 보지만, 요청의 `Host`는 공격자의 이름입니다.
   - `localhost`와 모든 IP 주소(`127.0.0.1`, `[::1]`, LAN·Pod IP)는 설정 없이 받습니다. 공격에는 호스트 이름이 필요해 IP 주소를 그대로 쓴 `Host`는 공격 경로가 아닙니다. 포트는 보지 않습니다. 그 밖의 이름(Ingress 호스트, Service 이름)은 환경변수 `GLASSPOD_ALLOWED_HOSTS`(쉼표, 포트·스킴·와일드카드 없는 소문자 이름)로 더하고, 검사를 끄는 설정은 없습니다.
   - 모양이 틀린 `Host`(없음, 끝의 점, 포트 오류, 대괄호 없는 IPv6 등)는 거절합니다. 거절은 403 `{ error: "host-not-allowed", detail }`이고, 로그는 서로 다른 `Host`를 처음 볼 때만(20개까지) 남깁니다.
-  - `/health`(kubelet probe는 `Host`에 Pod IP를 넣음)와 SDK의 `/agent`(WebSocket 업그레이드)는 보지 않습니다. `/agent`는 `Host`도 `Origin`도 보지 않으므로, 다른 사이트가 브라우저로 노트북 서버(신원 확인 꺼짐)에 가짜 `hello`를 보내는 것은 아직 막지 않았습니다. 별도 작업으로 다루며 방법은 정하지 않았습니다(`Origin` 검사로 막는다면 모든 SDK가 `Origin`을 보내지 않아야 합니다. Node 내장 WebSocket은 보내지 않고 브라우저는 늘 보냅니다).
+  - `/health`(kubelet probe는 `Host`에 Pod IP를 넣음)와 SDK의 `/agent`(WebSocket 업그레이드)는 `Host`를 보지 않습니다. `/agent`는 아래 `Origin` 검사가 막습니다.
   - 브라우저가 아닌 클라이언트(curl)는 `Host`를 마음대로 보낼 수 있어 이 검사로 막지 못합니다.
+- **브라우저의 `/agent` 접속 막기**: WebSocket에는 같은 출처 정책이 없어, 같은 컴퓨터에서 브라우저로 연 다른 사이트가 `ws://localhost:8080/agent`를 열어 가짜 `hello`와 metrics를 보낼 수 있었습니다. 신원 확인이 꺼진 노트북 서버는 그 값을 믿고, 그 값으로 자동 규칙까지 움직일 수 있습니다(2026-12-13, `docs/guides/T38.md`).
+  - 서버는 업그레이드 요청에 `Origin`(핸드셰이크 버전 8은 `Sec-WebSocket-Origin`)이 있고 `Glasspod-Sdk` 헤더가 없으면 403으로 거절합니다. 브라우저의 WebSocket API는 `Origin`을 지우거나 임의 헤더를 더할 수 없습니다. 값은 보지 않으므로 `Origin: null`(sandbox iframe, `file://`)과 DNS rebinding으로 같은 출처가 된 페이지도 거절합니다.
+  - 신원 확인 방식(`off`·`pod-ip`·`token`)과 상관없이 검사하고, 끄는 설정은 없습니다. 거절 로그는 서로 다른 `Origin`을 처음 볼 때만 20개까지 남깁니다.
+  - 브라우저가 아닌 클라이언트(curl, 스크립트)와 요청 헤더를 바꿀 수 있는 브라우저 확장 프로그램은 막지 못합니다. 브라우저가 아닌 상대는 위의 '가짜 데이터 막기'(신원 확인)가 다룹니다.
 - **브라우저에는 쿠버네티스 권한이 없음**: 모든 조치는 서버를 거칩니다.
 
 ## 10. 미정 사항
