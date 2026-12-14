@@ -304,7 +304,8 @@ export interface PodDetailBody {
   values: PodMetricValue[];
   // 모든 instance의 event, 일어난 순서입니다.
   events: PodEvent[];
-  // 재시작 원인 후보입니다. 직전 instance의 event를 error 먼저, 같은 수준은 늦은 것부터 5개(docs/guides/T13.md 결정 9).
+  // 재시작 원인 후보입니다. 직전 instance의 error·warn event를 error 먼저, 같은 수준은 늦은 것부터 5개
+  // (docs/guides/T13.md 결정 9, T41.md 결정 1).
   restartCauses: PodEvent[];
   connections: PodConnection[];
   statusChanges: PodStatusChange[];

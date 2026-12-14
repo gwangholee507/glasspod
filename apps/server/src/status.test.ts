@@ -391,7 +391,7 @@ describe("pickRestartCauses", () => {
     };
   }
 
-  it("picks events of the previous instance, errors first and latest first", () => {
+  it("picks error and warn of the previous instance, errors first and latest first", () => {
     const events = [
       event("a", "error", 1),
       event("a", "info", 2, "state"),
@@ -405,9 +405,12 @@ describe("pickRestartCauses", () => {
       ["error", 4],
       ["error", 1],
       ["warn", 3],
-      ["info", 2],
     ]);
     expect(pickRestartCauses(events, "c")).toEqual([]);
+    // info만 있으면 원인 후보가 없습니다(T41).
+    expect(pickRestartCauses([event("a", "info", 1, "state")], "a")).toEqual(
+      [],
+    );
   });
 
   it("keeps at most five and puts the later one first when ts is the same", () => {

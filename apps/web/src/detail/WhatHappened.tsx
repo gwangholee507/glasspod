@@ -3,11 +3,7 @@
 import type { PodDetailBody, PodItem } from "@glasspod/protocol";
 import { ChevronRightIcon, ClockIcon } from "../ui/icons.js";
 import { IsolatedBadge, StatusBadge, TONE_DOT } from "../ui/StatusBadge.js";
-import {
-  WHAT_HAPPENED_LIMIT,
-  shownRestartCauses,
-  whatHappened,
-} from "../view/detailView.js";
+import { WHAT_HAPPENED_LIMIT, whatHappened } from "../view/detailView.js";
 import type { TimelineRow } from "../view/detailView.js";
 import { formatClock } from "../view/podText.js";
 import type { Tone } from "../view/podText.js";
@@ -42,7 +38,7 @@ export function WhatHappened({
           무슨 일이 있었나
         </h2>
         <span className="text-xs text-slate-500">
-          {shownRestartCauses(detail, item).length > 0
+          {detail.restartCauses.length > 0
             ? "재시작 직전 event는 원인 후보로 표시합니다"
             : "최근 30분"}
         </span>

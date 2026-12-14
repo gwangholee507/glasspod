@@ -19,7 +19,6 @@ import {
   restartChartMetric,
   restartMarks,
   shortInstance,
-  shownRestartCauses,
   whatHappened,
 } from "./detailView.js";
 
@@ -265,18 +264,11 @@ describe("whatHappened", () => {
     });
   });
 
-  it("does not call info a cause of OOMKilled and points to the RSS graph", () => {
+  it("points an OOMKilled restart to the RSS graph", () => {
     const warn = event({ seq: 2, level: "warn", name: "app.memory.high" });
-    const ready = event({
-      seq: 1,
-      ts: 10_000,
-      level: "info",
-      name: "state",
-      message: "app.mode: ready",
-    });
     const body = detail({
-      events: [ready, warn],
-      restartCauses: [warn, ready],
+      events: [warn],
+      restartCauses: [warn],
       values: [
         {
           name: "runtime.memory.limit_bytes",
@@ -290,20 +282,12 @@ describe("whatHappened", () => {
     const { rows } = whatHappened(body, item());
     const byTitle = new Map(rows.map((row) => [row.title, row]));
     expect(byTitle.get("app.memory.high")?.cause).toBe(1);
-    expect(byTitle.get("app.mode: ready")).toBeDefined();
-    expect(byTitle.get("app.mode: ready")).not.toHaveProperty("cause");
     expect(byTitle.get("OOMKilled (exit 137) → 컨테이너 재시작")).toMatchObject(
       {
         detail: "새 instance 7b1d…c44로 다시 붙음",
         note: "OOMKilled는 SIGKILL이라 앱은 죽는 순간의 event를 보내지 못합니다. 지표의 runtime.memory.rss_bytes(RSS) 그래프를 컨테이너 메모리 한도 256 MB와 견줘 보세요.",
       },
     );
-    expect(
-      shownRestartCauses(
-        detail({ events: [ready], restartCauses: [ready] }),
-        item(),
-      ),
-    ).toEqual([]);
   });
 
   it("writes the OOM note without a limit, and none for a pod without SDK", () => {
@@ -311,43 +295,77 @@ describe("whatHappened", () => {
       whatHappened(detail(), item(fields)).rows.find(
         (row) => row.kind === "restart",
       )?.note;
-    expect(note({})).toContain("컨테이너 메모리 한도와 견줘 보세요.");
+    // 원인 후보가 비어 있어도 OOMKilled는 이 안내만 씁니다(T41 결정 6).
+    expect(note({})).toBe(
+      "OOMKilled는 SIGKILL이라 앱은 죽는 순간의 event를 보내지 못합니다. 지표의 runtime.memory.rss_bytes(RSS) 그래프를 컨테이너 메모리 한도와 견줘 보세요.",
+    );
     const noSdk = item();
     delete noSdk.sdk;
     expect(whatHappened(detail(), noSdk).rows[0]).not.toHaveProperty("note");
   });
 
-  it("explains exit code 143 on the restart row", () => {
-    const { rows } = whatHappened(
-      detail(),
-      item({ restart: { at: 40_000, reason: "Error", exitCode: 143 } }),
-    );
-    expect(rows.find((row) => row.kind === "restart")).toMatchObject({
-      title: "Error (exit 143) → 컨테이너 재시작",
-      note: "종료 코드 143은 보통 종료 신호(SIGTERM)를 받고 끝났다는 뜻입니다.",
-    });
-  });
-
-  it("keeps info causes and adds no note for other restarts", () => {
-    const ready = event({ level: "info", name: "state" });
-    // 종료 코드가 137이어도 이유가 OOMKilled가 아니면 그대로입니다.
-    const other = item({
+  // 종료 이유가 OOMKilled가 아닌 재시작입니다(T41).
+  const failed = (exitCode: number, fields: Partial<PodItem> = {}) =>
+    item({
       restart: {
         at: 40_000,
         reason: "Error",
-        exitCode: 137,
+        exitCode,
         previousInstanceId: OLD,
       },
+      ...fields,
     });
-    const { rows } = whatHappened(
-      detail({ events: [ready], restartCauses: [ready] }),
-      other,
+  const restartNoteOf = (body: PodDetailBody, target: PodItem) =>
+    whatHappened(body, target).rows.find((row) => row.kind === "restart")?.note;
+  const NO_CAUSE =
+    "직전 instance에서 받은 error·warn event가 없습니다. 죽기 전 출력은 kubectl -n shop logs orders-1 --previous로 확인하세요.";
+
+  it("says where to look when a restart has no cause", () => {
+    const ready = event({ level: "info", name: "state" });
+    const body = detail({ events: [ready] });
+    expect(restartNoteOf(body, failed(1))).toBe(NO_CAUSE);
+    const { rows } = whatHappened(body, failed(1));
+    expect(rows.find((row) => row.kind === "event")).not.toHaveProperty(
+      "cause",
     );
+    // 종료 코드가 137이어도 이유가 OOMKilled가 아니면 같은 안내이고 RSS 그래프를 가리키지 않습니다.
+    expect(restartNoteOf(body, failed(137))).toBe(NO_CAUSE);
+    expect(restartChartMetric(failed(137))).toBeUndefined();
+  });
+
+  it("explains exit code 143 and then says where to look", () => {
+    const { rows } = whatHappened(detail(), failed(143));
+    expect(rows.find((row) => row.kind === "restart")).toMatchObject({
+      title: "Error (exit 143) → 컨테이너 재시작",
+      note: `종료 코드 143은 보통 종료 신호(SIGTERM)를 받고 끝났다는 뜻입니다. ${NO_CAUSE}`,
+    });
+  });
+
+  it("numbers the causes and adds no note when there are any", () => {
+    const crash = event({});
+    const body = detail({ events: [crash], restartCauses: [crash] });
+    const { rows } = whatHappened(body, failed(1));
     expect(rows.find((row) => row.kind === "event")?.cause).toBe(1);
-    expect(rows.find((row) => row.kind === "restart")).not.toHaveProperty(
-      "note",
-    );
-    expect(restartChartMetric(other)).toBeUndefined();
+    expect(restartNoteOf(body, failed(1))).toBeUndefined();
+  });
+
+  it("does not claim there was no cause without knowing the previous instance", () => {
+    const unknown = item({
+      restart: { at: 40_000, reason: "Error", exitCode: 1 },
+    });
+    expect(restartNoteOf(detail(), unknown)).toBeUndefined();
+    // 새 instance가 붙기 전에는 previousInstanceId가 그 앞의 instance일 수 있습니다.
+    const waiting = failed(1, {
+      sdk: {
+        connected: false,
+        instanceId: NEW,
+        sdk: "node@0.1.0",
+        instanceSince: 30_000,
+        connectedAt: 30_000,
+        missed: 0,
+      },
+    });
+    expect(restartNoteOf(detail(), waiting)).toBeUndefined();
   });
 
   it("skips the restart row without a kubernetes reason and caps rows", () => {

@@ -189,7 +189,8 @@ export function judgePod(input: JudgeInput): Judgment {
   return judge("no-sdk");
 }
 
-// 재시작 원인 후보입니다. 직전 instance의 event를 error → warn → info, 같은 수준은 늦게 일어난 것부터 고릅니다.
+// 재시작 원인 후보입니다. 직전 instance의 error·warn event를 error 먼저, 같은 수준은 늦게 일어난 것부터 고릅니다.
+// info는 시작 때의 상태처럼 원인이 아닌 것이 대부분이라 고르지 않습니다(docs/guides/T41.md 결정 1).
 // events는 저장소가 돌려준 순서(일어난 순서)입니다. ts가 같으면 나중에 받은 것을 앞에 둡니다.
 export function pickRestartCauses(
   events: readonly EventRecord[],
@@ -197,7 +198,10 @@ export function pickRestartCauses(
   limit: number = MAX_RESTART_CAUSES,
 ): EventRecord[] {
   return events
-    .filter((event) => event.instanceId === previousInstanceId)
+    .filter(
+      (event) =>
+        event.instanceId === previousInstanceId && event.level !== "info",
+    )
     .reverse()
     .sort((a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level] || b.ts - a.ts)
     .slice(0, limit);

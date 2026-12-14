@@ -387,7 +387,7 @@ describe("podDetail", () => {
     const records: PodRecords = {
       metrics: [],
       events: [
-        event("a", 1, "info"),
+        event("a", 1, "warn"),
         event("a", 2, "error"),
         event("b", 3, "error"),
       ],

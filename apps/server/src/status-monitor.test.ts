@@ -232,14 +232,14 @@ describe("StatusMonitor", () => {
       ),
     );
     const causes = lines().filter((line) => line.includes("restart cause "));
-    expect(causes).toHaveLength(2);
+    // 시작 때의 info 상태는 원인 후보가 아닙니다(T41).
+    expect(causes).toHaveLength(1);
     expect(causes[0]).toContain(
       "previousInstance=a rank=1 level=error name=exception count=1",
     );
     expect(causes[0]).toContain(
       'errorType=Error fatal=true message="crash requested"',
     );
-    expect(causes[1]).toContain("rank=2 level=info name=state");
 
     // 쿠버네티스가 재시작을 알리면 판단은 그대로이고 재시작 정보가 바뀌어 한 줄 남깁니다. 원인 후보는 다시 찾지 않습니다.
     cluster.pods.set(

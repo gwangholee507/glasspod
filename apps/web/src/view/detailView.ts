@@ -71,7 +71,7 @@ export interface TimelineRow {
   detail?: string;
   // 재시작 원인 후보 번호(1부터)입니다.
   cause?: number;
-  // 아랫줄 밑의 안내입니다. OOMKilled 재시작 줄에만 있습니다(docs/guides/T36.md 결정 6).
+  // 아랫줄 밑의 안내입니다. 재시작 줄에만 있습니다(docs/guides/T36.md, T40.md, T41.md).
   note?: string;
   // 판단 변화 줄의 이전·새 판단입니다.
   status?: { previous?: PodStatus; next: PodStatus };
@@ -98,17 +98,6 @@ export const MEMORY_LIMIT_METRIC = "runtime.memory.limit_bytes";
 // 쿠버네티스가 알린 종료 이유로 봅니다. 종료 코드 137은 liveness 실패 등에도 나옵니다(결정 5).
 export function isOomKilled(item: PodItem): boolean {
   return item.restart?.reason === "OOMKilled";
-}
-
-// 화면에 표시하는 원인 후보입니다. OOMKilled는 SIGKILL이라 info(시작 때의 상태 등)를 후보로 보이지 않습니다(결정 1).
-// 서버가 error → warn → info로 고른 뒤라 info를 빼도 error·warn은 그대로입니다.
-export function shownRestartCauses(
-  detail: PodDetailBody,
-  item: PodItem,
-): PodEvent[] {
-  return isOomKilled(item)
-    ? detail.restartCauses.filter((event) => event.level !== "info")
-    : detail.restartCauses;
 }
 
 // OOMKilled 재시작 줄의 안내입니다. SDK가 없는 Pod에는 가리킬 event도 그래프도 없습니다(결정 6~8).
@@ -141,16 +130,36 @@ function sigtermNote(item: PodItem): string | undefined {
     : undefined;
 }
 
+// 원인 후보를 찾지 못한 재시작 줄의 안내입니다(docs/guides/T41.md 결정 2, 4, 5).
+// 서버가 직전 instance를 모르면 event가 없었는지 알 수 없습니다. 지금 instance가 연결되기 전에는
+// previousInstanceId가 그 앞의 instance일 수 있어 붙이지 않습니다. OOMKilled는 위의 안내를 씁니다.
+function noCauseNote(detail: PodDetailBody, item: PodItem): string | undefined {
+  if (
+    item.restart?.previousInstanceId === undefined ||
+    item.sdk?.connected !== true ||
+    isOomKilled(item) ||
+    detail.restartCauses.length > 0
+  ) {
+    return undefined;
+  }
+  const { namespace, name } = item.pod;
+  return `직전 instance에서 받은 error·warn event가 없습니다. 죽기 전 출력은 kubectl -n ${namespace} logs ${name} --previous로 확인하세요.`;
+}
+
+// 재시작 줄의 안내입니다. 해당하는 것이 없으면 undefined입니다(결정 6).
+function restartNote(detail: PodDetailBody, item: PodItem): string | undefined {
+  const notes = [
+    oomNote(detail, item),
+    sigtermNote(item),
+    noCauseNote(detail, item),
+  ].filter((note) => note !== undefined);
+  return notes.length === 0 ? undefined : notes.join(" ");
+}
+
 // 원인 후보의 순서(1부터)입니다. 서버가 고른 순서(error 먼저, 늦은 것 먼저)를 그대로 씁니다.
-export function causeRanks(
-  detail: PodDetailBody,
-  item: PodItem,
-): Map<string, number> {
+export function causeRanks(detail: PodDetailBody): Map<string, number> {
   return new Map(
-    shownRestartCauses(detail, item).map((event, index) => [
-      eventKey(event),
-      index + 1,
-    ]),
+    detail.restartCauses.map((event, index) => [eventKey(event), index + 1]),
   );
 }
 
@@ -257,7 +266,7 @@ export function whatHappened(
   if (restart?.reason !== undefined) {
     const exit =
       restart.exitCode === undefined ? "" : ` (exit ${restart.exitCode})`;
-    const note = oomNote(detail, item) ?? sigtermNote(item);
+    const note = restartNote(detail, item);
     rows.push({
       key: `restart/${restart.at}`,
       at: restart.at,
@@ -334,7 +343,7 @@ export function whatHappened(
       ...row,
     });
   }
-  const ranks = causeRanks(detail, item);
+  const ranks = causeRanks(detail);
   for (const event of detail.events) {
     rows.push(
       eventRow(event, item.sdk?.instanceId, ranks.get(eventKey(event))),
