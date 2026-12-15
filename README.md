@@ -139,6 +139,8 @@ kubectl delete -f deploy/demo-java/   # 다 보면 지움
 
 매니페스트는 힙 한도(`-Xmx512m`)를 컨테이너 한도보다 크게 두어 메모리 증가가 OOMKilled로 끝납니다. `JAVA_TOOL_OPTIONS`를 빼면 `OutOfMemoryError`가 나고 프로세스는 남습니다. 시나리오마다 화면에 어떻게 보였는지는 [T39 지침서](docs/guides/T39.md)에 있습니다.
 
+요청 스레드 고갈은 readiness가 요청 스레드를 지나거나 앱이 바쁜 스레드 수·큐 길이를 gauge로 보낼 때 드러납니다. 관리 포트를 분리하고(`management.server.port`) 그런 gauge가 없는 앱은 요청이 모두 멈춰도 '정상'으로 보입니다([T42 지침서](docs/guides/T42.md)). 데모 앱에서 `MANAGEMENT_SERVER_PORT=8081`(readiness 포트도 함께 바꿈)과 `DEMO_APP_GAUGES=false`로 다시 볼 수 있습니다.
+
 ## SDK 쓰기
 
 ### Node.js

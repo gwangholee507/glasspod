@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicLong;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -31,9 +32,11 @@ class Orders {
   private final Counter processed = Glasspod.counter("app.orders.processed");
   private final Counter failed = Glasspod.counter("app.orders.failed");
 
-  Orders(FakeDb db) {
+  Orders(FakeDb db, @Value("${demo.app-gauges}") boolean appGauges) {
     this.db = db;
-    Glasspod.gauge("app.queue.length", queue::size);
+    if (appGauges) {
+      Glasspod.gauge("app.queue.length", queue::size);
+    }
     for (int i = 1; i <= WORKERS; i++) {
       Thread worker = new Thread(this::work, "order-worker-" + i);
       worker.setDaemon(true);
