@@ -10,6 +10,7 @@ import type { PodSummary } from "./cluster.js";
 import { fakeClock } from "./fake-clock.js";
 import {
   ERROR_EVENTS_METRIC,
+  IN_FLIGHT_GAUGE,
   OutlierMonitor,
   comparableValues,
   compareSubjects,
@@ -66,6 +67,10 @@ describe("isHigh", () => {
     // app.* gauge: 10
     expect(isHigh(QUEUE, 12, 0)).toBe(true);
     expect(isHigh(QUEUE, 9, 0)).toBe(false);
+    // 처리 중 요청: 10건
+    expect(isHigh(IN_FLIGHT_GAUGE, 10, 0)).toBe(true);
+    expect(isHigh(IN_FLIGHT_GAUGE, 9, 0)).toBe(false);
+    expect(isHigh(IN_FLIGHT_GAUGE, 30, 20)).toBe(false); // 차이 10이지만 2배가 안 됨
   });
 });
 
@@ -116,6 +121,7 @@ describe("compareSubjects", () => {
       "app.alpha": 1,
       [HEAP]: 1,
       [HTTP_ERRORS]: 0,
+      [IN_FLIGHT_GAUGE]: 1,
       [LAG]: 1,
     };
     const result = compareSubjects([
@@ -127,6 +133,7 @@ describe("compareSubjects", () => {
       HEAP,
       HTTP_ERRORS,
       ERROR_EVENTS_METRIC,
+      IN_FLIGHT_GAUGE,
       "app.alpha",
       "app.zeta",
     ]);
@@ -181,6 +188,7 @@ describe("comparableValues", () => {
           [HEAP, latest(16 * MIB)],
           [HTTP_P99, latest(31, "gauge", FRESH_MS + 1)],
           ["runtime.heap.limit_bytes", latest(500 * MIB)],
+          [IN_FLIGHT_GAUGE, latest(20)],
           [HTTP_ERRORS, latest(40, "counter")],
           [QUEUE, latest(3)],
           ["app.orders.created", latest(900, "counter")],
@@ -210,6 +218,7 @@ describe("comparableValues", () => {
       [HEAP]: 16 * MIB,
       [HTTP_ERRORS]: 6,
       [ERROR_EVENTS_METRIC]: 50,
+      [IN_FLIGHT_GAUGE]: 20,
       [QUEUE]: 3,
     });
   });
@@ -364,17 +373,23 @@ describe("OutlierMonitor", () => {
       seqs.set(name, seq);
       return seq;
     };
+    // Pod 하나의 gauge를 metrics 하나로 보냅니다.
+    const sendValues = (name: string, gauges: Record<string, number>) => {
+      const values: MetricValue[] = Object.entries(gauges).map(
+        ([metric, value]) => ({ name: metric, kind: "gauge", value }),
+      );
+      const seq = nextSeq(name);
+      apps.receive(connections.get(name) as AppConnection, {
+        type: "metrics",
+        seq,
+        ts: clock.now,
+        values,
+      });
+    };
     // 요청 p99를 Pod마다 보냅니다.
     const send = (values: Record<string, number>) => {
       for (const [name, value] of Object.entries(values)) {
-        const metric: MetricValue = { name: HTTP_P99, kind: "gauge", value };
-        const seq = nextSeq(name);
-        apps.receive(connections.get(name) as AppConnection, {
-          type: "metrics",
-          seq,
-          ts: clock.now,
-          values: [metric],
-        });
+        sendValues(name, { [HTTP_P99]: value });
       }
     };
     const sendEvent = (name: string, fields: Partial<EventMessage>) => {
@@ -400,7 +415,15 @@ describe("OutlierMonitor", () => {
         clock.now += 1000;
       }
     };
-    return { clock, cluster, statuses, monitor, run, sendEvent };
+    return {
+      clock,
+      cluster,
+      statuses,
+      monitor,
+      run,
+      sendEvent,
+      sendValues,
+    };
   }
 
   function outlierLines(): string[] {
@@ -499,6 +522,35 @@ describe("OutlierMonitor", () => {
     expect(outlierLines().filter((line) => / cleared /.test(line))).toEqual([
       expect.stringMatching(/ reason=not-compared/),
     ]);
+  });
+
+  // T42의 모습입니다. 요청 스레드가 모두 막히면 끝난 요청이 없어 요청 p99는 더 오지 않고,
+  // 처리 중 요청 수는 SDK 스레드가 계속 보냅니다.
+  it("turns on for a pod whose requests stop finishing", () => {
+    const { clock, monitor, run, sendValues } = setup();
+    for (let second = 0; second < 40; second += 1) {
+      if (second % 5 === 0) {
+        const stuck = second >= 5;
+        sendValues("orders-1", {
+          [IN_FLIGHT_GAUGE]: stuck ? 20 : 0,
+          ...(stuck ? {} : { [HTTP_P99]: 30 }),
+        });
+        for (const name of ["orders-2", "orders-3"]) {
+          sendValues(name, { [IN_FLIGHT_GAUGE]: 1, [HTTP_P99]: 30 });
+        }
+      }
+      run(1, {});
+    }
+    expect(monitor.get(pod("orders-1"))).toEqual([
+      {
+        metric: IN_FLIGHT_GAUGE,
+        value: 20,
+        peerMedian: 1,
+        peers: 2,
+        since: clock.now - 35_000,
+      },
+    ]);
+    expect(monitor.get(pod("orders-2"))).toEqual([]);
   });
 
   it("compares exceptions per minute", () => {

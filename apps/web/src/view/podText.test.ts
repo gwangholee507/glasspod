@@ -170,7 +170,10 @@ describe("outliers", () => {
     expect(formatOutlierValue("http.requests.errors_total", 95)).toBe("95/분");
     expect(formatOutlierValue("event:error", 2999.6)).toBe("3,000/분");
     expect(formatOutlierValue("app.queue.length", 1234.56)).toBe("1,234.6");
+    expect(formatOutlierValue("http.requests.in_flight", 20)).toBe("20건");
+    expect(formatOutlierValue("http.requests.in_flight", 0.5)).toBe("0.5건");
     expect(outlierLabel("event:error")).toBe("예외");
+    expect(outlierLabel("http.requests.in_flight")).toBe("처리 중 요청");
     expect(outlierLabel("app.queue.length")).toBe("app.queue.length");
   });
 

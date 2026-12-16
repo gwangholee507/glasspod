@@ -170,6 +170,7 @@ export const OUTLIER_METRIC = {
   httpP99Ms: "http.requests.duration_p99_ms",
   http5xx: "http.requests.errors_total",
   errorEvents: "event:error",
+  inFlight: "http.requests.in_flight",
 } as const;
 
 const OUTLIER_LABEL: Record<string, string> = {
@@ -178,6 +179,7 @@ const OUTLIER_LABEL: Record<string, string> = {
   [OUTLIER_METRIC.httpP99Ms]: "요청 p99",
   [OUTLIER_METRIC.http5xx]: "5xx",
   [OUTLIER_METRIC.errorEvents]: "예외",
+  [OUTLIER_METRIC.inFlight]: "처리 중 요청",
 };
 
 // 값 이름입니다. 앱이 등록한 gauge(app.*)는 지표 이름 그대로입니다.
@@ -190,6 +192,7 @@ const decimalFormat = new Intl.NumberFormat("ko-KR", {
 });
 
 // 목록 지표 칸과 같은 형식입니다. 5xx와 예외는 분당 개수, app.* gauge는 소수 한 자리까지입니다.
+// 처리 중 요청은 '건'이고, 중앙값이 0.5건일 수 있어 소수 한 자리까지 씁니다.
 export function formatOutlierValue(metric: string, value: number): string {
   switch (metric) {
     case OUTLIER_METRIC.eventLoopP99Ms:
@@ -200,6 +203,8 @@ export function formatOutlierValue(metric: string, value: number): string {
     case OUTLIER_METRIC.http5xx:
     case OUTLIER_METRIC.errorEvents:
       return `${integerFormat.format(Math.round(value))}/분`;
+    case OUTLIER_METRIC.inFlight:
+      return `${decimalFormat.format(value)}건`;
     default:
       return decimalFormat.format(value);
   }

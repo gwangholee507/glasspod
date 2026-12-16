@@ -16,24 +16,29 @@ import { HTTP_ERRORS_COUNTER } from "./views.js";
 export const OUTLIER_RATIO = 2;
 // 예외/분의 이름입니다. SDK 지표 이름에는 ':'를 쓸 수 없어 겹치지 않습니다(결정 11).
 export const ERROR_EVENTS_METRIC = "event:error";
+// SDK가 보내는 처리 중인 요청 수입니다. 끝난 요청이 없어도 매 주기 옵니다(docs/guides/T45.md).
+export const IN_FLIGHT_GAUGE = "http.requests.in_flight";
 // 앱이 등록한 gauge의 최소 차이입니다. 단위를 몰라 개수로 봅니다(결정 5).
 export const APP_GAUGE_FLOOR = 10;
 
 const MIB = 1024 * 1024;
 
 // 늘 비교하는 값과 최소 차이입니다(결정 1, 5). 본문의 outliers도 이 순서, 그 뒤 app.* gauge를 이름순으로 둡니다.
+// gauge는 마지막 값을 읽는 것이고, 아닌 것은 comparableValues가 최근 60초를 따로 셉니다.
 export const FIXED_OUTLIER_METRICS: readonly {
   metric: string;
   floor: number;
+  gauge: boolean;
 }[] = [
-  { metric: "runtime.event_loop.lag_p99_ms", floor: 50 },
-  { metric: "runtime.heap.used_bytes", floor: 50 * MIB },
-  { metric: "http.requests.duration_p99_ms", floor: 100 },
-  { metric: HTTP_ERRORS_COUNTER, floor: 5 },
-  { metric: ERROR_EVENTS_METRIC, floor: 5 },
+  { metric: "runtime.event_loop.lag_p99_ms", floor: 50, gauge: true },
+  { metric: "runtime.heap.used_bytes", floor: 50 * MIB, gauge: true },
+  { metric: "http.requests.duration_p99_ms", floor: 100, gauge: true },
+  { metric: HTTP_ERRORS_COUNTER, floor: 5, gauge: false },
+  { metric: ERROR_EVENTS_METRIC, floor: 5, gauge: false },
+  { metric: IN_FLIGHT_GAUGE, floor: 10, gauge: true },
 ];
 
-const FIXED_GAUGES = FIXED_OUTLIER_METRICS.slice(0, 3).map(
+const FIXED_GAUGES = FIXED_OUTLIER_METRICS.filter((entry) => entry.gauge).map(
   (entry) => entry.metric,
 );
 const FIXED_ORDER = new Map(
