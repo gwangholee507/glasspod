@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
+import { isolatedIndexes } from "../view/detailView.js";
 import type { ChartData } from "../view/detailView.js";
 
 // design.md 12장 색입니다(index.css의 @theme와 같은 값). canvas에는 CSS 변수를 쓸 수 없어 값을 씁니다.
@@ -46,6 +47,20 @@ export interface UPlotChartProps {
   onHover: (index: number | undefined) => void;
 }
 
+// 선에는 점을 찍지 않고, 앞뒤가 끊겨 선이 되지 않는 값만 점으로 찍습니다(docs/guides/T46.md 결정 3).
+function isolatedPoints(color: string, size: number): uPlot.Series.Points {
+  return {
+    show: false,
+    size,
+    width: 0,
+    fill: color,
+    filter: (u, seriesIdx) => {
+      const found = isolatedIndexes(u.data[seriesIdx] ?? []);
+      return found.length === 0 ? null : found;
+    },
+  };
+}
+
 // uPlot에 넘기는 순서: [x, 다른 Pod..., 이 Pod]. 나중에 그린 선이 위에 옵니다.
 function plotData(data: ChartData): uPlot.AlignedData {
   const [xs, own, ...others] = data;
@@ -77,7 +92,7 @@ export function UPlotChart({
     const others = Array.from({ length: Math.max(seriesCount - 1, 0) }, () => ({
       stroke: OTHER_LINE,
       width: 1,
-      points: { show: false },
+      points: isolatedPoints(OTHER_LINE, 3),
     }));
     const options: uPlot.Options = {
       width: Math.max(element.clientWidth, 100),
@@ -123,7 +138,7 @@ export function UPlotChart({
       series: [
         {},
         ...others,
-        { stroke: OWN_LINE, width: 2, points: { show: false } },
+        { stroke: OWN_LINE, width: 2, points: isolatedPoints(OWN_LINE, 4) },
       ],
       hooks: {
         draw: [

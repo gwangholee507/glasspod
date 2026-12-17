@@ -681,6 +681,8 @@ describe("metricSeriesBody", () => {
       { name: "app.queue.length", kind: "gauge" },
       { name: "app.none" },
     ]);
+    // 화면이 오래된 머리글 값을 가리는 기준은 끊김 기준과 같습니다.
+    expect(body.staleAfterMs).toBe(15_000);
     expect(body.pods.map((pod) => pod.pod.name)).toEqual([
       "orders-1",
       "orders-2",

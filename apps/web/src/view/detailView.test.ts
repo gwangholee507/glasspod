@@ -9,9 +9,11 @@ import { describe, expect, it } from "vitest";
 import {
   chartSeries,
   chooseFourthChart,
+  currentValue,
   fixedCharts,
   formatDisplayValue,
   fourthChartOptions,
+  isolatedIndexes,
   metricUnit,
   nearestValueIndex,
   podFacts,
@@ -635,6 +637,7 @@ describe("chartSeries", () => {
   const body: MetricSeriesBody = {
     serverTime: 30_000,
     since: 0,
+    staleAfterMs: 15_000,
     metrics: [
       { name: "runtime.heap.used_bytes", kind: "gauge" },
       { name: "app.orders.processed", kind: "counter" },
@@ -663,11 +666,12 @@ describe("chartSeries", () => {
     expect(chartSeries(body, "runtime.heap.used_bytes", "megabytes")).toEqual({
       data: [
         [10_000, 10_001, 12_000, 20_000],
-        [1, null, undefined, 2],
+        [1, null, null, 2],
         [undefined, undefined, 3, 4],
       ],
       hasOwnData: true,
       last: 2,
+      lastAt: 20_000,
     });
     expect(chartSeries(body, "app.orders.processed", "perMinute")?.last).toBe(
       30,
@@ -689,6 +693,59 @@ describe("chartSeries", () => {
     );
     expect(series?.hasOwnData).toBe(false);
     expect(series?.last).toBeUndefined();
+  });
+
+  it("widens a break over the other pods' times", () => {
+    const series = chartSeries(
+      {
+        ...body,
+        metrics: [{ name: "app.queue.length", kind: "gauge" }],
+        pods: [
+          {
+            pod: POD,
+            times: [1, 2, 8, 9],
+            values: [[1, null, 2, 3]],
+          },
+          {
+            pod: { namespace: "shop", name: "orders-2" },
+            times: [3, 5, 7, 10],
+            values: [[4, 5, 6, 7]],
+          },
+        ],
+      },
+      "app.queue.length",
+      "number",
+    );
+    expect(series?.data).toEqual([
+      [1, 2, 3, 5, 7, 8, 9, 10],
+      // 끊긴 곳(2) 뒤의 다른 Pod 시각(3, 5, 7)도 비고, 끊기지 않은 곳(10)은 그대로입니다.
+      [1, null, null, null, null, 2, 3, undefined],
+      // 다른 Pod의 시각만 낀 곳은 이어 그립니다.
+      [undefined, undefined, 4, 5, 6, undefined, undefined, 7],
+    ]);
+  });
+});
+
+describe("currentValue", () => {
+  const body = { serverTime: 100_000, staleAfterMs: 15_000 };
+
+  it("hides a value older than the limit", () => {
+    expect(currentValue({ last: 3, lastAt: 85_000 }, body)).toBe(3);
+    expect(currentValue({ last: 3, lastAt: 84_999 }, body)).toBeUndefined();
+    expect(
+      currentValue({ last: undefined, lastAt: undefined }, body),
+    ).toBeUndefined();
+  });
+});
+
+describe("isolatedIndexes", () => {
+  it("finds values that no line reaches", () => {
+    // 1과 2는 이어지고, 3은 앞뒤가 끊겼고, 4와 5는 다른 Pod 시각을 건너 이어집니다.
+    expect(
+      isolatedIndexes([1, 2, null, 3, null, 4, undefined, 5, null, 6]),
+    ).toEqual([3, 9]);
+    expect(isolatedIndexes([undefined, 7, undefined])).toEqual([1]);
+    expect(isolatedIndexes([null, undefined])).toEqual([]);
   });
 });
 

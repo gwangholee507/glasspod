@@ -518,15 +518,35 @@ export function formatDisplayValue(
   }
 }
 
-// uPlot의 aligned data입니다. [x(ms), 이 Pod, 다른 Pod...]. null은 끊긴 곳, undefined는 그 Pod에 그 시각이 없음입니다.
+// uPlot의 aligned data입니다. [x(ms), 이 Pod, 다른 Pod...]. null은 끊긴 곳, undefined는 그 Pod에 그 시각이 없음(이어 그림)입니다.
 export type ChartData = [number[], ...(number | null | undefined)[][]];
 
 export interface ChartSeries {
   data: ChartData;
   // 이 Pod가 그 지표를 한 번이라도 보냈는지입니다.
   hasOwnData: boolean;
-  // 이 Pod의 마지막 값(그린 값)입니다.
+  // 이 Pod의 마지막 값(그린 값)과 그 시각(서버가 받은 시각)입니다.
   last: number | undefined;
+  lastAt: number | undefined;
+}
+
+// 값 사이의 빈 칸에 끊긴 곳(null)이 하나라도 있으면 그 빈 칸 전체를 null로 바꿉니다(docs/guides/T46.md 결정 5).
+// uPlot은 null의 바로 옆 한 칸만 가려서, 다른 Pod의 시각(undefined)이 사이에 끼면 이은 선의 조각이 남습니다.
+function widenGaps(column: (number | null | undefined)[]): void {
+  let start = 0;
+  let broken = false;
+  for (let at = 0; at <= column.length; at += 1) {
+    const value = column[at];
+    if (at < column.length && typeof value !== "number") {
+      broken ||= value === null;
+      continue;
+    }
+    if (broken) {
+      column.fill(null, start, at);
+    }
+    start = at + 1;
+    broken = false;
+  }
 }
 
 // 시계열 본문에서 지표 하나를 꺼내 Pod들을 한 X축으로 합칩니다. 본문에 그 지표가 없으면 undefined입니다.
@@ -555,14 +575,17 @@ export function chartSeries(
           ? null
           : toDisplayValue(value, unit);
     });
+    widenGaps(column);
     return column;
   });
   const own = body.pods[0]?.values[index] ?? [];
   let last: number | undefined;
+  let lastAt: number | undefined;
   for (let at = own.length - 1; at >= 0; at -= 1) {
     const value = own[at];
     if (typeof value === "number") {
       last = toDisplayValue(value, unit);
+      lastAt = body.pods[0]?.times[at];
       break;
     }
   }
@@ -570,7 +593,47 @@ export function chartSeries(
     data: [xs, ...columns],
     hasOwnData: own.some((value) => typeof value === "number"),
     last,
+    lastAt,
   };
+}
+
+// 그래프 머리글에 보일 지금 값입니다. 시계열을 만든 때(serverTime)보다 staleAfterMs 넘게 오래된 값은
+// 보이지 않습니다(docs/guides/T46.md 결정 1, 4).
+export function currentValue(
+  series: Pick<ChartSeries, "last" | "lastAt">,
+  body: Pick<MetricSeriesBody, "serverTime" | "staleAfterMs">,
+): number | undefined {
+  return series.lastAt === undefined ||
+    body.serverTime - series.lastAt > body.staleAfterMs
+    ? undefined
+    : series.last;
+}
+
+// 앞뒤 어느 쪽과도 선으로 이어지지 않는 값의 위치입니다. 이런 값은 점으로 그립니다(docs/guides/T46.md 결정 3).
+export function isolatedIndexes(
+  values: ArrayLike<number | null | undefined>,
+): number[] {
+  const found: number[] = [];
+  // 지금 선으로 이어지고 있는 마지막 값의 위치와, 그 값이 이미 앞의 값과 이어졌는지입니다.
+  let previous: number | undefined;
+  let joined = false;
+  const close = (): void => {
+    if (previous !== undefined && !joined) {
+      found.push(previous);
+    }
+    previous = undefined;
+  };
+  for (let at = 0; at < values.length; at += 1) {
+    const value = values[at];
+    if (value === null) {
+      close();
+    } else if (value !== undefined) {
+      joined = previous !== undefined;
+      previous = at;
+    }
+  }
+  close();
+  return found;
 }
 
 // 마우스가 가리킨 칸(index)에서 가장 가까운 이 Pod의 값 위치입니다. 이 Pod 값이 없으면 undefined입니다.

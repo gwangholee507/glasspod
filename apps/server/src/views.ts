@@ -445,6 +445,7 @@ export function metricSeriesBody(
   return {
     serverTime,
     since,
+    staleAfterMs: gapMs,
     metrics: names.map((name) => {
       const kind = kinds.get(name);
       return kind === undefined ? { name } : { name, kind };

@@ -10,6 +10,7 @@ import type { ApiFailure } from "../api/client.js";
 import { UPlotChart } from "../ui/UPlotChart.js";
 import {
   chartSeries,
+  currentValue,
   formatDisplayValue,
   fourthChartOptions,
   nearestValueIndex,
@@ -190,8 +191,12 @@ function ChartCard({
       : nearestValueIndex(own, hover);
   const hoverTime =
     hoverIndex === undefined ? undefined : drawn?.data[0][hoverIndex];
+  const current =
+    drawn === undefined || series === undefined
+      ? undefined
+      : currentValue(drawn, series);
   const shown =
-    hoverIndex === undefined ? drawn?.last : (own?.[hoverIndex] ?? undefined);
+    hoverIndex === undefined ? current : (own?.[hoverIndex] ?? undefined);
 
   return (
     <div className="min-w-0 rounded-xl border border-line bg-white px-4 py-3">

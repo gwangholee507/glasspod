@@ -340,6 +340,9 @@ export interface MetricSeriesBody {
   serverTime: number;
   // 기간의 시작(서버 시계)입니다. serverTime - 30분입니다.
   since: number;
+  // 마지막 값이 serverTime보다 이만큼 넘게 앞이면 오래된 값입니다. 끊김 기준과 같은 3 × max(주기, 1000ms)입니다
+  // (docs/guides/T46.md 결정 2).
+  staleAfterMs: number;
   metrics: SeriesMetric[];
   // 이 Pod가 맨 앞, 그 뒤 같은 Deployment의 다른 Pod(이름순, 10개까지)입니다.
   pods: PodMetricSeries[];
