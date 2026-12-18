@@ -131,8 +131,9 @@ function sigtermNote(item: PodItem): string | undefined {
 }
 
 // 원인 후보를 찾지 못한 재시작 줄의 안내입니다(docs/guides/T41.md 결정 2, 4, 5).
-// 서버가 직전 instance를 모르면 event가 없었는지 알 수 없습니다. 지금 instance가 연결되기 전에는
-// previousInstanceId가 그 앞의 instance일 수 있어 붙이지 않습니다. OOMKilled는 위의 안내를 씁니다.
+// 서버가 직전 instance를 모르면 event가 없었는지 알 수 없습니다. SDK가 연결되어 있지 않을 때는 붙이지 않습니다
+// (T44에서 새 instance가 붙기 전에도 서버가 죽은 instance를 가리키게 됐지만 이 조건은 그대로 둠, 결정 3).
+// OOMKilled는 위의 안내를 씁니다.
 function noCauseNote(detail: PodDetailBody, item: PodItem): string | undefined {
   if (
     item.restart?.previousInstanceId === undefined ||
@@ -275,7 +276,10 @@ export function whatHappened(
       label: "쿠버네티스",
       title: `${restart.reason}${exit} → 컨테이너 재시작`,
       ...(note === undefined ? {} : { note }),
-      ...(restart.previousInstanceId !== undefined && item.sdk !== undefined
+      // 새 instance가 아직 붙지 않았으면 item.sdk는 죽은 instance라 이 줄을 적지 않습니다(T44 결정 3).
+      ...(restart.previousInstanceId !== undefined &&
+      restart.awaitingInstance !== true &&
+      item.sdk !== undefined
         ? {
             detail: `새 instance ${shortInstance(item.sdk.instanceId)}로 다시 붙음`,
           }

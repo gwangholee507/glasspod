@@ -12,6 +12,9 @@ export const STALL_PERIODS = 3;
 export const MIN_METRICS_INTERVAL_MS = 1000;
 // 재시작을 판단에 남기는 시간입니다. 직전 instance의 기록이 저장소에 남아 있는 동안과 같습니다(사용자 결정).
 export const RESTART_WINDOW_MS = RETENTION_MS;
+// 쿠버네티스는 컨테이너 종료 시각을 초 단위로 내려 알립니다(실제보다 최대 1초 이르게 보임).
+// 종료가 추적 중인 instance가 붙은 뒤인지 견줄 때 이만큼 너그럽게 봅니다(docs/guides/T44.md 결정 5).
+export const RESTART_CLOCK_TOLERANCE_MS = 1000;
 // 재시작 원인 후보로 고르는 event 수입니다.
 export const MAX_RESTART_CAUSES = 5;
 
@@ -46,8 +49,11 @@ export interface RestartInfo {
   // 쿠버네티스가 알린 종료 이유와 종료 코드입니다(예: OOMKilled 137, Error 1).
   reason?: string;
   exitCode?: number;
-  // SDK가 새 instance로 다시 붙어 알게 된 직전 instance입니다. 원인 후보 event를 찾는 데 씁니다.
+  // 이 재시작으로 끝난 instance입니다. 원인 후보 event를 찾는 데 씁니다(docs/guides/T44.md 결정 2).
+  // 새 instance가 붙은 뒤에는 SDK가 알려 준 직전 instance이고, 붙기 전에는 지금 추적 중인 instance입니다.
   previousInstanceId?: string;
+  // 새 instance가 아직 붙지 않았습니다. previousInstanceId는 그동안 연결이 끊긴 채 남은 instance입니다. 참일 때만 있습니다.
+  awaitingInstance?: true;
 }
 
 export interface Judgment {
@@ -104,12 +110,29 @@ export function recentRestart(
     }
   }
 
-  const previousInstanceId =
-    app !== undefined &&
-    app.previousInstanceId !== undefined &&
-    app.instanceSince >= since
-      ? app.previousInstanceId
-      : undefined;
+  // 이 재시작으로 끝난 instance를 찾습니다(docs/guides/T44.md 결정 1, 4).
+  // SDK의 previousInstanceId는 새 instance가 붙어야 정해지므로, 그 전에는 지금 추적 중인 instance가 방금 죽은 것입니다.
+  // 쿠버네티스가 알린 종료가 이 instance가 붙은 뒤이고 연결이 끊겨 있으면 그렇게 봅니다.
+  // 연결된 instance는 시계가 어긋나도 죽은 것으로 보지 않습니다.
+  // 지우거나 롤아웃하는 중(terminating)에 끝난 컨테이너는 재시작이 아니라 종료라 새 instance가 오지 않으므로 이 규칙에서 뺍니다.
+  let previousInstanceId: string | undefined;
+  let awaitingInstance = false;
+  if (app !== undefined) {
+    if (
+      kube !== undefined &&
+      pod?.terminating !== true &&
+      !app.connected &&
+      kube.at + RESTART_CLOCK_TOLERANCE_MS > app.instanceSince
+    ) {
+      previousInstanceId = app.instanceId;
+      awaitingInstance = true;
+    } else if (
+      app.previousInstanceId !== undefined &&
+      app.instanceSince >= since
+    ) {
+      previousInstanceId = app.previousInstanceId;
+    }
+  }
 
   if (kube === undefined && previousInstanceId === undefined) {
     return undefined;
@@ -117,6 +140,7 @@ export function recentRestart(
   return {
     ...(kube ?? { at: app?.instanceSince ?? now }),
     ...(previousInstanceId === undefined ? {} : { previousInstanceId }),
+    ...(awaitingInstance ? { awaitingInstance: true as const } : {}),
   };
 }
 

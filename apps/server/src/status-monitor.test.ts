@@ -268,6 +268,85 @@ describe("StatusMonitor", () => {
     ).toHaveLength(1);
   });
 
+  it("logs the causes of the dead instance while the new one has not attached, and not again after", async () => {
+    const { apps, cluster, clock, monitor } = setup();
+    cluster.pods.set(summary(POD.name));
+    // a → b로 한 번 재시작한 뒤 b가 죽습니다. b의 마지막 event가 원인 후보입니다.
+    const a = connection("a");
+    apps.connect(a);
+    apps.receive(
+      a,
+      event(1, { level: "error", name: "exception", message: "old crash" }),
+    );
+    apps.disconnect(a, 1006);
+    clock.now = 20_000;
+    const b = connection("b");
+    apps.connect(b);
+    apps.receive(
+      b,
+      event(1, {
+        level: "error",
+        name: "exception",
+        message: "second crash",
+        data: { errorType: "Error", fatal: true },
+      }),
+    );
+    monitor.evaluate();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(monitor.get(POD)?.restart?.previousInstanceId).toBe("a");
+
+    // b가 죽고 쿠버네티스가 알렸습니다. 새 instance(c)는 아직 붙지 않았습니다.
+    apps.disconnect(b, 1006);
+    clock.now = 30_000;
+    cluster.pods.set(
+      summary(POD.name, {
+        restarts: 2,
+        lastTermination: {
+          container: "app",
+          reason: "Error",
+          exitCode: 1,
+          finishedAt: new Date(29_000).toISOString(),
+        },
+      }),
+    );
+    monitor.evaluate();
+    expect(monitor.get(POD)).toMatchObject({
+      status: "disconnected",
+      restart: {
+        at: 29_000,
+        previousInstanceId: "b",
+        awaitingInstance: true,
+      },
+    });
+    await vi.waitFor(() =>
+      expect(
+        lines().filter((line) => line.includes("restart causes")),
+      ).toHaveLength(2),
+    );
+    const waiting = lines().filter((line) => line.includes("restart cause "));
+    expect(waiting).toHaveLength(2);
+    expect(waiting[1]).toContain("previousInstance=b rank=1 level=error");
+    expect(waiting[1]).toContain('message="second crash"');
+    expect(statusLines().at(-1)).toContain(
+      "previousInstance=b awaitingInstance=true",
+    );
+
+    // 새 instance가 붙으면 죽은 instance는 그대로이고 플래그만 사라집니다. 후보를 다시 찾아 남기지 않습니다.
+    clock.now = 40_000;
+    apps.connect(connection("c"));
+    monitor.evaluate();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(monitor.get(POD)).toMatchObject({
+      status: "restarted",
+      restart: { at: 29_000, previousInstanceId: "b" },
+    });
+    expect(monitor.get(POD)?.restart).not.toHaveProperty("awaitingInstance");
+    expect(statusLines().at(-1)).not.toContain("awaitingInstance");
+    expect(
+      lines().filter((line) => line.includes("restart causes")),
+    ).toHaveLength(2);
+  });
+
   it("marks a deleted pod as terminated and drops pods that are gone everywhere", () => {
     const { apps, cluster, monitor } = setup();
     const deleted = summary(POD.name);

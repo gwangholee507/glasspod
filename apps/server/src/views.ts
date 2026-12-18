@@ -150,6 +150,7 @@ export function restartItem(restart: RestartInfo): PodRestart {
     ...(restart.previousInstanceId === undefined
       ? {}
       : { previousInstanceId: restart.previousInstanceId }),
+    ...(restart.awaitingInstance === true ? { awaitingInstance: true } : {}),
   };
 }
 

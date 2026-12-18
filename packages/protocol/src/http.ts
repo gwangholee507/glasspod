@@ -76,8 +76,11 @@ export interface PodRestart {
   // 쿠버네티스가 알린 종료 이유와 종료 코드입니다(예: OOMKilled 137).
   reason?: string;
   exitCode?: number;
-  // SDK가 새 instance로 다시 붙어 알게 된 직전 instance입니다.
+  // 이 재시작으로 끝난 instance입니다. 원인 후보 event는 이 instance의 것입니다(docs/guides/T44.md 결정 2).
+  // 새 instance가 붙은 뒤에는 SDK가 알려 준 직전 instance이고, 붙기 전에는 연결이 끊긴 채 남은 instance입니다.
   previousInstanceId?: string;
+  // 새 instance가 아직 붙지 않았습니다. 참일 때만 있습니다.
+  awaitingInstance?: true;
 }
 
 export interface PodTermination {

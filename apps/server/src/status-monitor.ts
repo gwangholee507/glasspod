@@ -230,7 +230,8 @@ function changed(previous: PodStatusEntry, next: PodStatusEntry): boolean {
     previous.restart?.at !== next.restart?.at ||
     previous.restart?.reason !== next.restart?.reason ||
     previous.restart?.exitCode !== next.restart?.exitCode ||
-    previous.restart?.previousInstanceId !== next.restart?.previousInstanceId
+    previous.restart?.previousInstanceId !== next.restart?.previousInstanceId ||
+    previous.restart?.awaitingInstance !== next.restart?.awaitingInstance
   );
 }
 
@@ -251,5 +252,6 @@ function statusFields(
     restartReason: restart?.reason,
     exitCode: restart?.exitCode,
     previousInstance: restart?.previousInstanceId,
+    awaitingInstance: restart?.awaitingInstance,
   };
 }

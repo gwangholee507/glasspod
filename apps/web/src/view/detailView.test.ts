@@ -356,7 +356,7 @@ describe("whatHappened", () => {
       restart: { at: 40_000, reason: "Error", exitCode: 1 },
     });
     expect(restartNoteOf(detail(), unknown)).toBeUndefined();
-    // 새 instance가 붙기 전에는 previousInstanceId가 그 앞의 instance일 수 있습니다.
+    // SDK가 연결되어 있지 않은 동안은 안내를 붙이지 않습니다(T41 결정 4, T44 결정 3).
     const waiting = failed(1, {
       sdk: {
         connected: false,
@@ -368,6 +368,41 @@ describe("whatHappened", () => {
       },
     });
     expect(restartNoteOf(detail(), waiting)).toBeUndefined();
+  });
+
+  it("does not name the dead instance as the new one while waiting for it", () => {
+    // 새 instance가 붙기 전에는 item.sdk가 방금 죽은 instance입니다(T44).
+    const dead = {
+      connected: false,
+      instanceId: OLD,
+      sdk: "node@0.1.0",
+      instanceSince: 30_000,
+      connectedAt: 30_000,
+      missed: 0,
+    };
+    const waiting = failed(1, {
+      restart: {
+        at: 40_000,
+        reason: "Error",
+        exitCode: 1,
+        previousInstanceId: OLD,
+        awaitingInstance: true,
+      },
+      sdk: dead,
+    });
+    const crash = event({});
+    const body = detail({ events: [crash], restartCauses: [crash] });
+    const rows = whatHappened(body, waiting).rows;
+    expect(rows.find((row) => row.kind === "restart")).not.toHaveProperty(
+      "detail",
+    );
+    // 후보는 죽은 instance의 것으로 번호가 붙습니다.
+    expect(rows.find((row) => row.kind === "event")?.cause).toBe(1);
+    // 새 instance가 붙으면 줄이 생깁니다.
+    const attached = failed(1);
+    expect(
+      whatHappened(body, attached).rows.find((row) => row.kind === "restart"),
+    ).toMatchObject({ detail: "새 instance 7b1d…c44로 다시 붙음" });
   });
 
   it("skips the restart row without a kubernetes reason and caps rows", () => {

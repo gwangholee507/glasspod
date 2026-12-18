@@ -448,6 +448,52 @@ describe("podDetail", () => {
     ]);
   });
 
+  it("names the dead instance while the new one has not attached", () => {
+    // 앞 재시작의 후보(a)가 아니라 방금 죽은 b의 후보를 줍니다(T44).
+    const item = podItem(
+      entry({
+        restart: {
+          at: NOW - 3_000,
+          reason: "Error",
+          exitCode: 1,
+          previousInstanceId: "b",
+          awaitingInstance: true,
+        },
+      }),
+      summary(),
+      undefined,
+      STEADY,
+      FRESH_MS,
+    );
+    expect(item.restart).toEqual({
+      at: NOW - 3_000,
+      reason: "Error",
+      exitCode: 1,
+      previousInstanceId: "b",
+      awaitingInstance: true,
+    });
+    const detail = podDetail(
+      item,
+      undefined,
+      {
+        metrics: [],
+        events: [
+          event("a", 1, "error"),
+          event("b", 2, "warn"),
+          event("b", 3, "info"),
+        ],
+        connections: [],
+        deletions: [],
+        statusChanges: [],
+        kubeEvents: [],
+      },
+      NOW,
+    );
+    expect(
+      detail.restartCauses.map((value) => [value.instanceId, value.ts]),
+    ).toEqual([["b", 2]]);
+  });
+
   it("has no restart causes without a previous instance", () => {
     const item = podItem(
       entry({ restart: undefined }),

@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { PodSummary } from "./cluster.js";
 import type { AppState } from "./pods.js";
 import {
+  RESTART_CLOCK_TOLERANCE_MS,
   RESTART_WINDOW_MS,
   judgePod,
   pickRestartCauses,
+  recentRestart,
   stallLimitMs,
 } from "./status.js";
 import type { JudgeInput } from "./status.js";
@@ -369,6 +371,179 @@ describe("judgePod", () => {
       status: "disconnected",
       restart: { at: NOW - 500, reason: "Error", exitCode: 1 },
     });
+  });
+});
+
+describe("recentRestart", () => {
+  // 쿠버네티스가 알린 마지막 종료입니다.
+  const terminatedAt = (finishedAt: number) =>
+    pod({
+      restarts: 1,
+      lastTermination: {
+        container: "app",
+        reason: "Error",
+        exitCode: 1,
+        finishedAt: iso(finishedAt),
+      },
+    });
+  const KUBE = { at: NOW - 3000, reason: "Error", exitCode: 1 };
+
+  // T44: 새 instance가 붙기 전에는 추적 중인 instance가 방금 죽은 것입니다.
+  it("takes the tracked instance as the dead one before a new instance attaches (first restart)", () => {
+    expect(
+      recentRestart(
+        app({ instanceId: "a", connected: false, instanceSince: NOW - 60_000 }),
+        terminatedAt(NOW - 3000),
+        NOW,
+      ),
+    ).toEqual({ ...KUBE, previousInstanceId: "a", awaitingInstance: true });
+  });
+
+  it("takes the tracked instance, not the one before it, on a later restart", () => {
+    expect(
+      recentRestart(
+        app({
+          instanceId: "b",
+          previousInstanceId: "a",
+          connected: false,
+          instanceSince: NOW - 60_000,
+        }),
+        terminatedAt(NOW - 3000),
+        NOW,
+      ),
+    ).toEqual({ ...KUBE, previousInstanceId: "b", awaitingInstance: true });
+  });
+
+  it("keeps the dead instance when the new instance attaches", () => {
+    const restart = recentRestart(
+      app({
+        instanceId: "c",
+        previousInstanceId: "b",
+        instanceSince: NOW - 1000,
+      }),
+      terminatedAt(NOW - 3000),
+      NOW,
+    );
+    expect(restart).toEqual({ ...KUBE, previousInstanceId: "b" });
+    expect(restart).not.toHaveProperty("awaitingInstance");
+  });
+
+  it("does not take a connected instance as dead even when the clocks disagree", () => {
+    // 종료 시각이 새 instance가 붙은 시각보다 늦게 보여도(시계가 어긋남) 연결된 instance는 죽은 것이 아닙니다.
+    const restart = recentRestart(
+      app({
+        instanceId: "c",
+        previousInstanceId: "b",
+        instanceSince: NOW - 5000,
+      }),
+      terminatedAt(NOW - 3000),
+      NOW,
+    );
+    expect(restart?.previousInstanceId).toBe("b");
+    expect(restart).not.toHaveProperty("awaitingInstance");
+  });
+
+  it("leaves a disconnect alone when the termination is older than the tracked instance", () => {
+    // 네트워크만 끊겼습니다. 쿠버네티스의 종료는 이 instance가 붙기 전(앞 재시작)의 것입니다.
+    const restart = recentRestart(
+      app({
+        instanceId: "b",
+        previousInstanceId: "a",
+        connected: false,
+        instanceSince: NOW - 60_000,
+      }),
+      terminatedAt(NOW - 120_000),
+      NOW,
+    );
+    expect(restart).toEqual({
+      at: NOW - 120_000,
+      reason: "Error",
+      exitCode: 1,
+      previousInstanceId: "a",
+    });
+    expect(restart).not.toHaveProperty("awaitingInstance");
+  });
+
+  it("does not wait for a new instance while the pod is being deleted", () => {
+    // 지우거나 롤아웃하는 중에 끝난 컨테이너는 재시작이 아니라 종료입니다. 새 instance는 오지 않으므로 앞의 동작 그대로 둡니다.
+    const deleting = { ...terminatedAt(NOW - 3000), terminating: true };
+    const restart = recentRestart(
+      app({
+        instanceId: "b",
+        previousInstanceId: "a",
+        connected: false,
+        instanceSince: NOW - 60_000,
+      }),
+      deleting,
+      NOW,
+    );
+    expect(restart).toEqual({ ...KUBE, previousInstanceId: "a" });
+    expect(restart).not.toHaveProperty("awaitingInstance");
+    expect(
+      recentRestart(
+        app({ instanceId: "a", connected: false, instanceSince: NOW - 60_000 }),
+        deleting,
+        NOW,
+      ),
+    ).toEqual(KUBE);
+  });
+
+  it("allows for the whole second Kubernetes drops from the termination time", () => {
+    const since = NOW - 60_000;
+    const tracked = app({
+      instanceId: "a",
+      connected: false,
+      instanceSince: since,
+    });
+    expect(
+      recentRestart(
+        tracked,
+        terminatedAt(since - RESTART_CLOCK_TOLERANCE_MS + 1),
+        NOW,
+      ),
+    ).toMatchObject({ previousInstanceId: "a", awaitingInstance: true });
+    expect(
+      recentRestart(
+        tracked,
+        terminatedAt(since - RESTART_CLOCK_TOLERANCE_MS),
+        NOW,
+      ),
+    ).not.toHaveProperty("previousInstanceId");
+  });
+
+  it("ignores Kubernetes when there is no restart to see", () => {
+    const gone = app({
+      instanceId: "a",
+      connected: false,
+      instanceSince: NOW - 60_000,
+    });
+    // 쿠버네티스에 없는 Pod(노트북 데모)는 SDK가 새 instance로 붙을 때만 압니다.
+    expect(recentRestart(gone, undefined, NOW)).toBeUndefined();
+    expect(
+      recentRestart(
+        app({
+          instanceId: "b",
+          previousInstanceId: "a",
+          connected: false,
+          instanceSince: NOW - 60_000,
+        }),
+        undefined,
+        NOW,
+      ),
+    ).toEqual({ at: NOW - 60_000, previousInstanceId: "a" });
+    // 재시작 횟수가 0이거나 종료가 30분보다 오래됐으면 죽은 instance가 아닙니다.
+    expect(
+      recentRestart(gone, { ...terminatedAt(NOW - 3000), restarts: 0 }, NOW),
+    ).toBeUndefined();
+    expect(
+      recentRestart(gone, terminatedAt(NOW - RESTART_WINDOW_MS - 1000), NOW),
+    ).toBeUndefined();
+  });
+
+  it("has no instance to name when the SDK never attached", () => {
+    expect(recentRestart(undefined, terminatedAt(NOW - 3000), NOW)).toEqual(
+      KUBE,
+    );
   });
 });
 
