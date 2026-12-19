@@ -130,7 +130,7 @@ export function RulesPage() {
             onChange={(value) => setOutcome(value as OutcomeFilter)}
           />
         </div>
-        <div className="overflow-x-auto rounded-xl border border-line bg-white">
+        <div className="overflow-x-auto rounded-xl border border-line bg-panel">
           <table className="w-full min-w-[820px] text-left text-[13px]">
             <thead className="bg-tab text-xs text-slate-500">
               <tr>
@@ -243,13 +243,13 @@ function FileState({
   const { file } = view;
   if (file.path === undefined) {
     return (
-      <p className="rounded-xl border border-line bg-white px-5 py-4 text-sm text-slate-600">
+      <p className="rounded-xl border border-line bg-panel px-5 py-4 text-sm text-slate-600">
         규칙이 꺼져 있습니다. 서버에 GLASSPOD_RULES_FILE이 없습니다.
       </p>
     );
   }
   return (
-    <div className="space-y-2 rounded-xl border border-line bg-white px-5 py-4 text-[13px]">
+    <div className="space-y-2 rounded-xl border border-line bg-panel px-5 py-4 text-[13px]">
       <p className="text-slate-700">
         규칙 파일 <span className="font-mono text-xs">{file.path}</span>
         {file.loadedAt === undefined
@@ -287,7 +287,7 @@ function RuleCard({
 }) {
   const { state } = rule;
   return (
-    <article className="space-y-3 rounded-xl border border-line bg-white px-5 py-4">
+    <article className="space-y-3 rounded-xl border border-line bg-panel px-5 py-4">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="font-mono text-sm font-semibold break-all text-slate-900">
           {rule.name}
@@ -384,7 +384,7 @@ function FilterSelect({
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="relative inline-flex items-center gap-2 rounded-lg border border-line bg-white py-1.5 pr-8 pl-3 text-sm focus-within:border-glass-cyan">
+    <label className="relative inline-flex items-center gap-2 rounded-lg border border-line bg-panel py-1.5 pr-8 pl-3 text-sm focus-within:border-glass-cyan">
       <span className="text-xs text-slate-500">{label}</span>
       <select
         value={value}

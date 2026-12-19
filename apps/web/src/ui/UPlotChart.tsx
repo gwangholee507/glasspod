@@ -3,15 +3,33 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
+import { useTheme } from "../theme/useTheme.js";
 import { isolatedIndexes } from "../view/detailView.js";
 import type { ChartData } from "../view/detailView.js";
 
-// design.md 12장 색입니다(index.css의 @theme와 같은 값). canvas에는 CSS 변수를 쓸 수 없어 값을 씁니다.
-const OWN_LINE = "#0e9db5";
-const OTHER_LINE = "#b8cbd0";
-const RESTART_LINE = "#ff7a59";
-const GRID_LINE = "#dde9ec";
-const AXIS_TEXT = "#64748b";
+// canvas에는 CSS 변수를 쓸 수 없어 차트를 만들 때 값을 읽습니다. 색은 index.css의 --chart-*가 정하고
+// 밝은·어두운 화면에서 다릅니다(docs/guides/T33.md 결정 10). 변수를 못 읽으면 밝은 화면의 값을 씁니다.
+interface ChartColors {
+  own: string;
+  other: string;
+  restart: string;
+  grid: string;
+  axis: string;
+}
+
+function chartColors(): ChartColors {
+  const style = getComputedStyle(document.documentElement);
+  const read = (name: string, fallback: string): string =>
+    style.getPropertyValue(name).trim() || fallback;
+  return {
+    own: read("--chart-own", "#0e9db5"),
+    other: read("--chart-other", "#b8cbd0"),
+    restart: read("--chart-restart", "#ff7a59"),
+    grid: read("--chart-grid", "#dde9ec"),
+    axis: read("--chart-axis", "#64748b"),
+  };
+}
+
 const AXIS_FONT = "10px 'JetBrains Mono Variable', 'JetBrains Mono', monospace";
 
 function clock(epochMs: number): string {
@@ -84,15 +102,18 @@ export function UPlotChart({
   });
 
   const seriesCount = data.length - 1;
+  // 밝게·어둡게가 바뀌면 차트를 다시 만들어 색을 새로 읽습니다.
+  const { resolved: theme } = useTheme();
   useEffect(() => {
     const element = container.current;
     if (element === null) {
       return;
     }
+    const colors = chartColors();
     const others = Array.from({ length: Math.max(seriesCount - 1, 0) }, () => ({
-      stroke: OTHER_LINE,
+      stroke: colors.other,
       width: 1,
-      points: isolatedPoints(OTHER_LINE, 3),
+      points: isolatedPoints(colors.other, 3),
     }));
     const options: uPlot.Options = {
       width: Math.max(element.clientWidth, 100),
@@ -117,20 +138,20 @@ export function UPlotChart({
       },
       axes: [
         {
-          stroke: AXIS_TEXT,
+          stroke: colors.axis,
           font: AXIS_FONT,
           size: 22,
           space: 64,
-          grid: { stroke: GRID_LINE, width: 1 },
+          grid: { stroke: colors.grid, width: 1 },
           ticks: { show: false },
           values: (_u, splits) => splits.map((value) => clock(value)),
         },
         {
-          stroke: AXIS_TEXT,
+          stroke: colors.axis,
           font: AXIS_FONT,
           size: 40,
           space: 28,
-          grid: { stroke: GRID_LINE, width: 1 },
+          grid: { stroke: colors.grid, width: 1 },
           ticks: { show: false },
           values: (_u, splits) => splits.map((value) => axisNumber(value)),
         },
@@ -138,7 +159,11 @@ export function UPlotChart({
       series: [
         {},
         ...others,
-        { stroke: OWN_LINE, width: 2, points: isolatedPoints(OWN_LINE, 4) },
+        {
+          stroke: colors.own,
+          width: 2,
+          points: isolatedPoints(colors.own, 4),
+        },
       ],
       hooks: {
         draw: [
@@ -146,7 +171,7 @@ export function UPlotChart({
             const { ctx, bbox } = u;
             const ratio = window.devicePixelRatio || 1;
             ctx.save();
-            ctx.strokeStyle = RESTART_LINE;
+            ctx.strokeStyle = colors.restart;
             ctx.lineWidth = 1.5 * ratio;
             ctx.setLineDash([4 * ratio, 3 * ratio]);
             for (const mark of latest.current.marks) {
@@ -187,12 +212,13 @@ export function UPlotChart({
       chart.destroy();
       plot.current = undefined;
     };
-  }, [seriesCount, height]);
+  }, [seriesCount, height, theme]);
 
   // 데이터와 기간이 바뀌면 다시 그립니다. X축 범위는 scales.x.range가 latest에서 읽습니다.
+  // 차트를 다시 만들었을 때(시리즈 수, 테마)도 새 차트가 비어 있지 않게 데이터를 넣습니다.
   useEffect(() => {
     plot.current?.setData(plotData(data));
-  }, [data, range, seriesCount]);
+  }, [data, range, seriesCount, theme]);
 
   // 재시작 표시만 바뀌어도 다시 그립니다.
   useEffect(() => {

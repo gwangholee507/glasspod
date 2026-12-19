@@ -72,7 +72,7 @@ export function SnapshotPanel({
   return (
     <section
       aria-labelledby="snapshot-title"
-      className="rounded-xl border border-line bg-white px-5 py-4"
+      className="rounded-xl border border-line bg-panel px-5 py-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2

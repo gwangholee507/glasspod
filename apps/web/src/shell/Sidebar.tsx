@@ -1,4 +1,4 @@
-// 왼쪽 메뉴입니다: 로고, namespace 고르기, 메뉴, 실시간 연결 상태(docs/guides/T18.md 결정 2, 3, 6, 19).
+// 왼쪽 메뉴입니다: 로고, namespace 고르기, 메뉴, 화면 색상 선택(T33), 실시간 연결 상태(docs/guides/T18.md 결정 2, 3, 6, 19).
 // '조치 기록'은 /actions(docs/guides/T21.md 결정 19), '격리된 Pod'는 /isolated(docs/guides/T23.md 결정 20),
 // '자동 규칙'은 /rules(docs/guides/T28.md 결정 2)로 갑니다.
 import { Link } from "react-router";
@@ -11,6 +11,7 @@ import {
   RuleIcon,
 } from "../ui/icons.js";
 import { formatDuration } from "../view/podText.js";
+import { ThemeSwitch } from "./ThemeSwitch.js";
 import {
   actionsLink,
   isolatedLink,
@@ -66,7 +67,7 @@ export function Sidebar({
       : [...namespaces, namespace];
 
   return (
-    <aside className="flex shrink-0 flex-col gap-5 border-b border-line bg-white px-4 py-5 lg:h-full lg:w-[232px] lg:border-r lg:border-b-0 lg:overflow-y-auto">
+    <aside className="flex shrink-0 flex-col gap-5 border-b border-line bg-panel px-4 py-5 lg:h-full lg:w-[232px] lg:border-r lg:border-b-0 lg:overflow-y-auto">
       <Link
         to={overviewLink(namespace)}
         className="flex items-center gap-2 self-start px-1"
@@ -77,7 +78,7 @@ export function Sidebar({
         </span>
       </Link>
 
-      <label className="relative block rounded-lg border border-line bg-white px-3 py-2 focus-within:border-glass-cyan">
+      <label className="relative block rounded-lg border border-line bg-panel px-3 py-2 focus-within:border-glass-cyan">
         <span className="block text-xs text-slate-500">namespace</span>
         <select
           value={namespace ?? ""}
@@ -139,20 +140,20 @@ export function Sidebar({
         </Link>
       </nav>
 
-      <div
-        role="status"
-        className="space-y-1 px-1 text-xs text-slate-500 lg:mt-auto"
-      >
-        <p className="flex items-center gap-2 font-semibold text-deep-teal">
-          <span
-            className={`size-2 rounded-full ${STATUS_DOT[streamStatus]}`}
-            aria-hidden="true"
-          />
-          {STATUS_TEXT[streamStatus]}
-        </p>
-        {sinceUpdateMs !== undefined && (
-          <p>마지막 갱신 {formatDuration(sinceUpdateMs)} 전</p>
-        )}
+      <div className="flex flex-col gap-4 lg:mt-auto">
+        <ThemeSwitch />
+        <div role="status" className="space-y-1 px-1 text-xs text-slate-500">
+          <p className="flex items-center gap-2 font-semibold text-deep-teal">
+            <span
+              className={`size-2 rounded-full ${STATUS_DOT[streamStatus]}`}
+              aria-hidden="true"
+            />
+            {STATUS_TEXT[streamStatus]}
+          </p>
+          {sinceUpdateMs !== undefined && (
+            <p>마지막 갱신 {formatDuration(sinceUpdateMs)} 전</p>
+          )}
+        </div>
       </div>
     </aside>
   );

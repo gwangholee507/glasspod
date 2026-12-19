@@ -40,15 +40,15 @@ export function StatusBadge({ status }: { status: PodStatus }) {
   );
 }
 
-// 트래픽에서 뺀 Pod의 배지입니다. 흰 면, Glass cyan 테두리, Deep teal 글자(design.md 12장)입니다.
+// 트래픽에서 뺀 Pod의 배지입니다. 칸 바탕색(panel: 밝을 때 흰색) 면, Glass cyan 테두리, Deep teal 글자(design.md 12장)입니다.
 export function IsolatedBadge() {
   return (
-    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap text-deep-teal ring-1 ring-glass-cyan ring-inset">
+    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-panel px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap text-deep-teal ring-1 ring-glass-cyan ring-inset">
       <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
       격리됨
     </span>
   );
 }
 
-// '격리됨' 묶음과 타임라인의 점입니다. 배지처럼 흰 면에 Glass cyan 테두리입니다.
-export const ISOLATED_DOT = "bg-white ring-2 ring-glass-cyan ring-inset";
+// '격리됨' 묶음과 타임라인의 점입니다. 배지처럼 칸 바탕색(panel) 면에 Glass cyan 테두리입니다.
+export const ISOLATED_DOT = "bg-panel ring-2 ring-glass-cyan ring-inset";

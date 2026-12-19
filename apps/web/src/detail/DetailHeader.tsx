@@ -127,7 +127,7 @@ function ActionButton({
       disabled={blocked !== undefined}
       title={blocked}
       onClick={onClick}
-      className={`inline-flex items-center gap-1.5 rounded-lg border bg-white px-3 py-1.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-45 ${
+      className={`inline-flex items-center gap-1.5 rounded-lg border bg-panel px-3 py-1.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-45 ${
         danger
           ? "border-warning-line text-warning-ink hover:bg-warning-wash"
           : "border-line text-deep-teal hover:bg-mist"

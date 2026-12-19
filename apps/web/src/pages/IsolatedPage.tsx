@@ -69,7 +69,7 @@ export function IsolatedPage() {
       {list === undefined ? (
         <p className="text-sm text-slate-500">서버에서 목록을 받는 중입니다.</p>
       ) : pods.length === 0 ? (
-        <p className="rounded-xl border border-line bg-white px-5 py-5 text-sm text-slate-600">
+        <p className="rounded-xl border border-line bg-panel px-5 py-5 text-sm text-slate-600">
           격리된 Pod가 없습니다.
         </p>
       ) : (
@@ -140,7 +140,7 @@ function IsolatedCard({
   const isolation = item.kube?.isolation;
   const { metrics } = item;
   return (
-    <article className="space-y-3 rounded-xl border border-line bg-white px-5 py-4">
+    <article className="space-y-3 rounded-xl border border-line bg-panel px-5 py-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <IsolatedBadge />
@@ -154,7 +154,7 @@ function IsolatedCard({
         <div className="flex shrink-0 gap-2">
           <Link
             to={podLink(item.pod, namespace)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-white px-3 py-1.5 text-sm font-medium text-deep-teal hover:bg-mist"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-sm font-medium text-deep-teal hover:bg-mist"
           >
             <ChevronRightIcon className="size-4" />
             상세 보기
@@ -164,7 +164,7 @@ function IsolatedCard({
             disabled={deleteBlocked !== undefined}
             title={deleteBlocked}
             onClick={onDelete}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-warning-line bg-white px-3 py-1.5 text-sm font-medium text-warning-ink hover:bg-warning-wash disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-warning-line bg-panel px-3 py-1.5 text-sm font-medium text-warning-ink hover:bg-warning-wash disabled:cursor-not-allowed disabled:opacity-45"
           >
             <TrashIcon className="size-4" />
             삭제
@@ -236,7 +236,7 @@ function Metric({
   return (
     <div
       title={title}
-      className="rounded-md border border-line bg-white px-2 py-1.5"
+      className="rounded-md border border-line bg-panel px-2 py-1.5"
     >
       <dt className="text-[11px] text-slate-500">{label}</dt>
       <dd className="font-mono text-xs text-slate-800">{value}</dd>

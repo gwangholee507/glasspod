@@ -27,7 +27,7 @@ export function WhatHappened({
   return (
     <section
       aria-labelledby="what-happened-title"
-      className="rounded-xl border border-line bg-white px-5 py-5"
+      className="rounded-xl border border-line bg-panel px-5 py-5"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2

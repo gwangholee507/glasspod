@@ -84,7 +84,7 @@ export function ActionsPage() {
               setFilter({ ...filter, query: event.target.value })
             }
             placeholder="대상 이름으로 찾기"
-            className="w-full rounded-lg border border-line bg-white py-2 pr-3 pl-9 text-sm outline-none focus:border-glass-cyan"
+            className="w-full rounded-lg border border-line bg-panel py-2 pr-3 pl-9 text-sm outline-none focus:border-glass-cyan"
           />
         </label>
       </div>
@@ -96,7 +96,7 @@ export function ActionsPage() {
         </p>
       )}
 
-      <div className="overflow-x-auto rounded-xl border border-line bg-white">
+      <div className="overflow-x-auto rounded-xl border border-line bg-panel">
         <table className="w-full min-w-[760px] text-left text-[13px]">
           <thead className="bg-tab text-xs text-slate-500">
             <tr>
@@ -186,7 +186,7 @@ function FilterSelect({
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="relative inline-flex items-center gap-2 rounded-lg border border-line bg-white py-1.5 pr-8 pl-3 text-sm focus-within:border-glass-cyan">
+    <label className="relative inline-flex items-center gap-2 rounded-lg border border-line bg-panel py-1.5 pr-8 pl-3 text-sm focus-within:border-glass-cyan">
       <span className="text-xs text-slate-500">{label}</span>
       <select
         value={value}

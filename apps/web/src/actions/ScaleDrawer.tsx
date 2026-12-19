@@ -131,7 +131,7 @@ export function ScaleDrawer({
           value={text}
           disabled={locked}
           onChange={(event) => setText(event.target.value)}
-          className="w-20 rounded-lg border border-line bg-white px-3 py-1.5 text-center font-mono text-base text-slate-900 focus:border-glass-cyan focus:outline-none disabled:bg-tab"
+          className="w-20 rounded-lg border border-line bg-panel px-3 py-1.5 text-center font-mono text-base text-slate-900 focus:border-glass-cyan focus:outline-none disabled:bg-tab"
         />
         <StepButton
           label="하나 늘리기"
@@ -208,7 +208,7 @@ function StepButton({
       aria-label={label}
       disabled={disabled}
       onClick={onClick}
-      className="flex size-9 items-center justify-center rounded-lg border border-line bg-white text-lg text-deep-teal hover:bg-mist disabled:cursor-not-allowed disabled:opacity-40"
+      className="flex size-9 items-center justify-center rounded-lg border border-line bg-panel text-lg text-deep-teal hover:bg-mist disabled:cursor-not-allowed disabled:opacity-40"
     >
       {children}
     </button>

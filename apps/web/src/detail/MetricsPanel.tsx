@@ -69,7 +69,7 @@ export function MetricsPanel({
                 onClick={() => onPeriodChange(minutes)}
                 className={`rounded-md px-2.5 py-1 ${
                   period === minutes
-                    ? "bg-white font-semibold text-slate-900 shadow-sm"
+                    ? "bg-panel font-semibold text-slate-900 shadow-sm"
                     : "text-slate-500 hover:text-slate-800"
                 }`}
               >
@@ -82,7 +82,7 @@ export function MetricsPanel({
       </div>
 
       {!hasSdk ? (
-        <p className="rounded-xl border border-line bg-white px-5 py-6 text-sm text-slate-500">
+        <p className="rounded-xl border border-line bg-panel px-5 py-6 text-sm text-slate-500">
           SDK가 붙지 않은 Pod라 지표가 없습니다.
         </p>
       ) : (
@@ -106,7 +106,7 @@ export function MetricsPanel({
                 />
               ))}
               {charts.length < 4 && (
-                <div className="rounded-xl border border-line bg-white px-4 py-3">
+                <div className="rounded-xl border border-line bg-panel px-4 py-3">
                   <p className="text-[13px] font-semibold text-slate-700">
                     앱 지표
                   </p>
@@ -199,14 +199,14 @@ function ChartCard({
     hoverIndex === undefined ? current : (own?.[hoverIndex] ?? undefined);
 
   return (
-    <div className="min-w-0 rounded-xl border border-line bg-white px-4 py-3">
+    <div className="min-w-0 rounded-xl border border-line bg-panel px-4 py-3">
       <div className="flex items-baseline justify-between gap-3">
         {options !== undefined && onChartChange !== undefined ? (
           <select
             value={chart.name}
             onChange={(event) => onChartChange(event.target.value)}
             aria-label="네 번째 그래프 지표"
-            className="max-w-[60%] truncate rounded-md border border-line bg-white px-1.5 py-0.5 font-mono text-xs text-slate-700"
+            className="max-w-[60%] truncate rounded-md border border-line bg-panel px-1.5 py-0.5 font-mono text-xs text-slate-700"
           >
             {options.map((option) => (
               <option key={option.name} value={option.name}>

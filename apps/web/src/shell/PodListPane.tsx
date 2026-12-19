@@ -80,7 +80,7 @@ export function PodListPane({
   return (
     <section
       aria-label="Pod 목록"
-      className="flex shrink-0 flex-col border-b border-line bg-white lg:h-full lg:w-[400px] lg:border-r lg:border-b-0"
+      className="flex shrink-0 flex-col border-b border-line bg-panel lg:h-full lg:w-[400px] lg:border-r lg:border-b-0"
     >
       <div className="space-y-3 border-b border-line px-5 pt-5 pb-4">
         <h1 className="flex items-baseline gap-2 text-lg font-bold text-slate-900">
@@ -115,7 +115,7 @@ export function PodListPane({
               onClick={() => setTab(item.tab)}
               className={
                 tab === item.tab
-                  ? "rounded-md bg-white px-2 py-1.5 font-semibold text-deep-teal shadow-sm"
+                  ? "rounded-md bg-panel px-2 py-1.5 font-semibold text-deep-teal shadow-sm"
                   : "rounded-md px-2 py-1.5 text-slate-600 hover:text-deep-teal"
               }
             >
@@ -251,7 +251,7 @@ function PodCard({
         "relative block border-b border-line px-5 py-3.5",
         highlight === "critical"
           ? "bg-warning-wash"
-          : "bg-white hover:bg-paper",
+          : "bg-panel hover:bg-paper",
         selected ? "ring-2 ring-glass-cyan ring-inset" : "",
       ].join(" ")}
     >
@@ -342,7 +342,7 @@ function Metric({
       }
       className={
         outlier === undefined
-          ? "rounded-md border border-line bg-white px-2 py-1.5"
+          ? "rounded-md border border-line bg-panel px-2 py-1.5"
           : "rounded-md border border-warning-line bg-warning-wash px-2 py-1.5"
       }
     >

@@ -85,7 +85,7 @@ Glasspod는 **컨테이너 안의 앱이 실제로 어떻게 돌고 있는지 �
 | 웹 조회 API | 서버 HTTP `GET /api/pods`(Pod 항목: 판단, 쿠버네티스 요약, SDK 연결, 목록 지표, 그리고 Deployment 요약), `GET /api/pods/:namespace/:name`(판단, 마지막 지표 값, 최근 30분 event·연결·판단 변화, 재시작 원인 후보), `GET /api/status-changes`(최근 30분 판단 변화), SSE `GET /api/stream`(연결 직후 목록 전체, 그 뒤 1초 판단 주기마다 바뀐 Pod·Deployment와 판단 변화만, 이어받기 없음). `?namespace=`로 거름. 실패는 `{ error, detail }`. 판단 변화는 저장소에 30분 남김. SSE는 동시에 20개까지. 자세한 내용은 `docs/guides/T14.md`. 그래프용 시계열 `GET /api/pods/:namespace/:name/series?metrics=a,b`(지표 1~8개, 최근 30분, 이 Pod와 같은 Deployment의 다른 Pod 10개까지, 서버가 받은 시각, 끊긴 곳은 `null`, counter는 초당 증가량)와 상세의 쿠버네티스 이벤트(`kubeEvents`)는 `docs/guides/T19.md`. 시계열 본문의 `staleAfterMs`(3주기)는 화면이 오래된 머리글 값을 가리는 기준(`docs/guides/T46.md`) | 확정 (2026-11-16, 2026-11-17 시계열, 2026-12-17 `staleAfterMs`) |
 | 웹 화면 제공과 접속 | 서버가 웹 화면 빌드 결과(`apps/web/dist`)도 함께 제공해 화면과 API가 같은 출처. 로컬에서는 `kubectl port-forward`로 접속. kubectl 권한이 있는 사람만 열 수 있으므로 1차 범위에서는 로그인을 만들지 않음. 서버는 환경변수 `GLASSPOD_WEB_DIR`가 있을 때만 그 폴더를 제공하고(폴더가 아니거나 `index.html`이 없으면 시작 실패, 서버 이미지는 `/app/apps/web/dist`를 줌), `/assets/`의 해시 파일은 1년 캐시, `index.html`은 `no-cache`, 파일이 없는 GET·HEAD는 `index.html`(화면 주소를 새로 고침), `/assets/` 아래 없는 파일은 404 JSON. 웹 파일 응답에만 `X-Frame-Options: DENY`·`frame-ancestors 'none'`·`nosniff`·`no-referrer`. 압축은 안 함. HTTP 요청의 Host 헤더가 `localhost`, IP 주소, 설정으로 더한 이름(환경변수 `GLASSPOD_ALLOWED_HOSTS`)이 아니면 403 `host-not-allowed`로 거절해 다른 사이트의 DNS rebinding을 막음(`/health`와 SDK의 `/agent`는 보지 않음, 9장) (`docs/guides/T20.md`, `docs/guides/T37.md`) | 확정 (2026-11-14, 구현 2026-12-02, Host 검사 2026-12-06) |
 | 상세 화면 그래프 | uPlot 1.6.32. 그래프 4개는 힙 사용·이벤트 루프 p99(Java Pod는 GC 시간, T40)·요청 p99 고정과 이 Pod가 보내는 지표에서 고르는 하나(기본은 첫 `app.*` gauge). 화면은 틀이 연 SSE에서 그 Pod 항목이 바뀌면 상세와 시계열을 5초에 한 번까지 다시 받음(상세 전용 SSE 없음). 자세한 내용은 `docs/guides/T19.md` | 확정 (2026-11-14, 2026-11-17 구현) |
-| 다크 모드 | 1차 범위는 밝은 화면만. 다크 모드 색은 확장 작업에서 정함(11장, 12장) | 확정 (2026-11-14) |
+| 다크 모드 | 1차 범위는 밝은 화면만(2026-11-14). 확장 작업 T33에서 어두운 화면을 더함: 기본은 브라우저(OS) 설정을 따르고 사이드바에서 '시스템 · 밝게 · 어둡게'를 직접 고름(이 브라우저에만 저장), 색은 12장 '다크 모드' | 확정 (2026-12-19) |
 | 웹 화면 구성 | Figma 시안 세 가지(표 중심, 유리 타일, 문제 먼저)를 비교해 '문제 먼저'를 뼈대로 정함: 왼쪽 메뉴, 가운데 Pod 목록, 오른쪽 상세의 분할 화면. 목록 지표는 이벤트 루프 지연 p99(Java Pod는 최근 1분의 GC 시간, 2026-12-10), 힙 사용, HTTP 요청 p99이고 5xx는 있을 때만 표시. 상세 그래프 기간은 5·15·30분(기본 30분). 조치 확인은 오른쪽 서랍과 영향 미리 보기. 화면 말투는 '~합니다'. 자세한 내용은 5.3, 상태 색은 12장 | 확정 (2026-11-15) |
 | 조치 공통 | 화면의 조치 버튼 → 오른쪽 확인 서랍 → 서버 `POST /api/actions`(`{ action, target, expectedUid }`, JSON만) → 쿠버네티스 호출(10초 제한). 서버는 namespace 제한(`GLASSPOD_ACTION_NAMESPACES`, 없으면 조치 꺼짐, watch하는 namespace 안에서만), 대상 Pod uid 확인, 같은 대상 중복 막기를 차례로 검사하고, 형식이 맞는 요청은 결과와 상관없이 기록함(실행 주체는 로그인이 없어 '개발자'). 기록은 `GET /api/actions`, 상세 본문의 `actions`, SSE `changes.actions`로 화면에 감. 첫 조치는 Pod 재시작(Pod 삭제, `preconditions.uid`). 자세한 내용은 `docs/guides/T21.md` | 확정 (2026-11-21) |
 | 트래픽에서 빼기(격리) | 서버가 Pod를 새로 읽고 ReplicaSet selector와 Service를 읽어, 이 Pod를 고르는 Service마다와 ReplicaSet selector에서 키 하나씩(함께 쓰는 키 먼저)을 떼는 merge patch 한 번(`resourceVersion` 포함). 격리 상태는 Pod에 남김: 표시 라벨 `glasspod/isolated=true`, 주석 `glasspod/isolated-at`·`-labels`·`-status`·`-deployment`·`-replicaset`·`-by`. 서랍을 열 때 `GET /api/pods/:namespace/:name/isolation-plan`으로 뗄 라벨과 빠질 Service를 보여 줌. 격리된 Pod는 `delete-pod`로만 지우고(재시작·다시 빼기는 409 `target-isolated`), 격리되지 않은 Pod의 `delete-pod`는 409 `target-not-isolated`. 이 Pod를 고르는 Service가 없으면 409 `cannot-isolate`. 되돌리기는 없음. 자세한 내용은 `docs/guides/T23.md` | 확정 (2026-11-23) |
@@ -158,7 +158,7 @@ Java SDK(2026-12-08, `docs/guides/T31.md`)는 위의 원칙을 이렇게 지킵�
 
 ### 5.3 웹 화면
 
-화면 구성은 2026-11-15에 Figma 시안 세 가지(표 중심, 유리 타일, 문제 먼저)를 같은 데이터로 그려 비교한 뒤 정했습니다. 시안 파일(Figma 'Glasspod UI 시안')은 저장소 밖에 있습니다. 밝은 화면만 만듭니다(12장).
+화면 구성은 2026-11-15에 Figma 시안 세 가지(표 중심, 유리 타일, 문제 먼저)를 같은 데이터로 그려 비교한 뒤 정했습니다. 시안 파일(Figma 'Glasspod UI 시안')은 저장소 밖에 있습니다. 처음에는 밝은 화면만 만들었고 어두운 화면은 2026-12-19에 더했습니다(12장 '다크 모드', `docs/guides/T33.md`). 왼쪽 메뉴 맨 아래(실시간 상태 위)에 '시스템 · 밝게 · 어둡게' 선택이 있습니다.
 
 - **틀**: 왼쪽 메뉴, 가운데 Pod 목록, 오른쪽 상세의 분할 화면입니다. 목록과 상세를 오가지 않고 한 화면에서 원인을 따라갑니다(6장). 왼쪽 메뉴에는 namespace 고르기, Pod, 격리된 Pod, 조치 기록, 자동 규칙(T28), 실시간 연결 상태를 둡니다.
 - **목록**: 강조할 Pod(위험, 주의)를 '지금 볼 것'으로 묶어 맨 위에 두고, 그 아래는 정상, SDK 없음처럼 판단별로 묶습니다. Deployment별로 묶어 보기도 둡니다. 항목마다 상태 배지, Pod 이름, 판단 이유, 지표 3개(이벤트 루프 지연 p99, 힙 사용, HTTP 요청 p99)를 보여 줍니다. Java Pod(SDK가 `java@…`로 알림)는 이벤트 루프가 없으므로 첫 칸에 최근 1분 동안 GC에 쓴 시간(`runtime.gc.time_ms`의 증가량)을 보여 주고, '앱 멈춤 의심'과 snapshot 응답 없음의 문장은 'JVM 멈춤'을 말합니다(2026-12-10, `docs/guides/T40.md`). 5xx 응답이 있으면(분당 0보다 크면) 작은 표시를 붙입니다. HTTP 지표를 보내지 않는 앱과, 받은 지 지표 3주기보다 지난 값(요청이 끊긴 Pod의 요청 p99 등)은 '—'로 둡니다. 같은 Deployment의 다른 Pod보다 지표가 높은 Pod(7.6)는 판단이 정상이어도 주의로 '지금 볼 것'에 넣고, 그 지표 칸을 주의 색으로 칠하고 '다른 Pod보다 높음' 한 줄을 붙입니다(2026-11-25, `docs/guides/T34.md`).
@@ -615,14 +615,13 @@ Spring 속성은 `glasspod.app.name`(없으면 `spring.application.name`), `glas
 
 ## 10. 미정 사항
 
-지금 미정인 항목은 없습니다. 규칙 문법은 2026-11-26에 정했습니다(3장 '자동 규칙 문법'). 확장 작업의 세부(다크 모드 색)는 그 작업에서 정합니다.
+지금 미정인 항목은 없습니다. 규칙 문법은 2026-11-26에 정했습니다(3장 '자동 규칙 문법').
 
 ## 11. 이후 확장
 
 - Java SDK: 스레드 덤프(`threadDump` 요청), 데드락 감지, 스레드 풀·커넥션 풀 사용량.
 - 히스토그램 지표
 - 30분보다 긴 기록 보관과 그것을 보여 주는 화면(지금 PostgreSQL 어댑터의 보관 기간은 메모리와 같은 30분, 3장 '서버 데이터 보관')
-- 다크 모드: 색을 정하고 웹 화면에 적용(12장)
 - 지표 메시지 줄이기: 이름과 `kind`를 `hello`에서 한 번만 알리기
 
 ## 12. 브랜드
@@ -663,7 +662,7 @@ Spring 속성은 `glasspod.app.name`(없으면 `spring.application.name`), `glas
 | Paper | `#F7FBFC` | 페이지 배경 |
 | Coral | `#FF7A59` | 경고, 이상한 Pod 강조 |
 
-1차 범위는 밝은 화면만 만듭니다. 다크 모드 색은 확장 작업에서 정합니다(2026-11-14).
+위 값은 밝은 화면입니다. 1차 범위는 밝은 화면만 만들었고 어두운 화면은 아래 '다크 모드'에 정했습니다(2026-12-19).
 
 상태 배지와 강조 색(2026-11-15, 5.3 시안에서 정함). 판단의 강조 수준(7.5)에 맞춥니다. 코랄 위의 흰 글자는 대비가 낮아(약 2.6:1) 쓰지 않습니다.
 
@@ -673,7 +672,28 @@ Spring 속성은 `glasspod.app.name`(없으면 `spring.application.name`), `glas
 | 주의 (warning) | `#FFEDE7`, 테두리 `#FFC9B8` | `#B03A1A` | 재시작, 준비 안 됨 |
 | 정상 | Mist | Deep teal | 정상 |
 | 없음 (그 밖) | `#EEF2F4` | `#475569` | 시작 중, SDK 없음, 종료됨 |
-| 격리됨 | 흰색, 테두리 Glass cyan | Deep teal | 격리된 Pod(판단이 아니라 조치 결과) |
+| 격리됨 | 흰색(어두울 때는 Panel), 테두리 Glass cyan | Deep teal | 격리된 Pod(판단이 아니라 조치 결과) |
+
+### 다크 모드
+
+2026-12-19, T33(`docs/guides/T33.md`). 'Glasspod'의 맑고 투명한 분위기를 잇도록 브랜드 Deep teal을 어둡게 내린 청록 기운의 바탕을 씁니다. 경고 코랄과 '위험' 배지(코랄 면, `#4A1608` 글자)는 밝은 화면과 같습니다. 글자 대비는 면 위의 글자 기준이고 `apps/web/src/theme/palette.test.ts`가 4.5:1(선·점은 3:1) 아래로 떨어지지 않게 잠급니다.
+
+| 이름 | 밝은 값 | 어두운 값 | 쓰임 |
+| --- | --- | --- | --- |
+| Paper | `#F7FBFC` | `#0A191D` | 페이지 바탕 |
+| Panel | `#FFFFFF` | `#102329` | 칸·사이드바·카드 바탕 |
+| Tab | `#F1F7F8` | `#142B31` | 탭 바탕 |
+| Line | `#DDE9EC` | `#25444C` | 테두리·구분선 |
+| Mist | `#D9F3F7` | `#12414B` | 선택된 항목, 정상 배지 면 |
+| Deep teal | `#0B5F6E` | `#7FD3E3` | 제목·글자(칸 위 9.5:1, 정상 배지 6.6:1) |
+| Glass cyan | `#0E9DB5` | `#2BB8D0` | 강조, 이 Pod 선(칸 위 6.9:1) |
+| Primary / On primary | `#0B5F6E` / `#FFFFFF` | `#0E7A8C` / `#FFFFFF` | 주요 버튼(5.0:1) |
+| 주의 면 / 테두리 / 글자 | `#FFEDE7` / `#FFC9B8` / `#B03A1A` | `#3A1D15` / `#6B3220` / `#FF9D82` | 주의 배지(7.6:1) |
+| 없음 면 / 글자 / 점 | `#EEF2F4` / `#475569` / `#B8CBD0` | `#1B2C31` / `#A9BCC3` / `#5B747C` | 없음 배지(7.4:1), 점·막대 |
+| 본문·보조 글자 | Tailwind slate 900~400 | `#F1F7F8` `#E3EDF0` `#CDDBE0` `#B0C3CA` `#8FA5AD` `#7A919A` | 본문 13.6:1, 보조 6.3:1 |
+| 서랍 뒤 막 | 슬레이트 25% | 검정 55% | |
+
+켜고 끄는 방법: 기본은 브라우저(OS)의 `prefers-color-scheme`을 따르고, 사이드바의 '시스템 · 밝게 · 어둡게'로 직접 고릅니다. 고른 값은 이 브라우저(localStorage `glasspod.theme`)에만 저장하고 서버는 모릅니다. 로고와 파비콘은 그대로입니다.
 
 ### 글꼴
 

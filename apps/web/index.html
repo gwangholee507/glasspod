@@ -5,6 +5,30 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
     <title>Glasspod</title>
+    <!--
+      밝게·어둡게를 첫 그림 전에 정합니다(docs/guides/T33.md 결정 7). 번들이 로드되기 전에 밝은 화면이 번쩍이지 않게
+      인라인으로 둡니다. 저장 키와 규칙은 src/theme/theme.ts와 같아야 합니다(theme.test.ts가 키를 견줌).
+    -->
+    <script>
+      (function () {
+        var theme = "light";
+        try {
+          var stored = window.localStorage.getItem("glasspod.theme");
+          if (stored === "light" || stored === "dark") {
+            theme = stored;
+          } else if (
+            window.matchMedia("(prefers-color-scheme: dark)").matches
+          ) {
+            theme = "dark";
+          }
+        } catch (error) {
+          if (window.matchMedia("(prefers-color-scheme: dark)").matches) {
+            theme = "dark";
+          }
+        }
+        document.documentElement.dataset.theme = theme;
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

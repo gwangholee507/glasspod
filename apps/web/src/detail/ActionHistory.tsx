@@ -23,7 +23,7 @@ export function ActionHistory({
   return (
     <section
       aria-labelledby="action-history-title"
-      className="rounded-xl border border-line bg-white px-5 py-4"
+      className="rounded-xl border border-line bg-panel px-5 py-4"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2

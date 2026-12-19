@@ -178,7 +178,7 @@ function DetailFailure({
 }) {
   if (error === "pod-not-found") {
     return (
-      <div className="rounded-xl border border-line bg-white px-5 py-5">
+      <div className="rounded-xl border border-line bg-panel px-5 py-5">
         <p className="text-sm text-slate-700">
           서버가 이 Pod를 모릅니다. 지워진 지 오래됐거나 이름이 틀렸습니다.
         </p>
@@ -200,7 +200,7 @@ function DetailFailure({
       <button
         type="button"
         onClick={onReload}
-        className="rounded-md border border-glass-cyan bg-white px-3 py-1 text-sm text-deep-teal hover:bg-mist"
+        className="rounded-md border border-glass-cyan bg-panel px-3 py-1 text-sm text-deep-teal hover:bg-mist"
       >
         다시 불러오기
       </button>

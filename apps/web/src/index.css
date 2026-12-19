@@ -4,7 +4,8 @@
  * 브랜드 색과 글꼴입니다(design.md 12장). 여기 적은 값은 Tailwind 클래스(bg-paper, text-deep-teal, font-brand 등)가 되고
  * :root의 CSS 변수(--color-paper 등)로도 나옵니다. 색과 글꼴은 이곳에서만 정합니다.
  * 글꼴 파일은 npm 패키지에서 번들에 넣습니다(main.tsx, docs/guides/T18.md 결정 21). CDN은 쓰지 않습니다.
- * 밝은 화면만 만듭니다. 다크 모드 색은 확장 작업(T33)에서 정합니다.
+ * 이 @theme 값은 밝은 화면입니다. 어두운 화면의 값은 아래 :root[data-theme="dark"]가 같은 변수를 덮어씁니다
+ * (docs/guides/T33.md). 색을 더하거나 고치면 두 곳을 함께 고칩니다.
  */
 @theme {
   --color-deep-teal: #0b5f6e;
@@ -26,6 +27,15 @@
   --color-line: #dde9ec;
   --color-tab: #f1f7f8;
 
+  /*
+   * 뒤집으면 안 되는 이름들입니다(docs/guides/T33.md 결정 6). panel은 칸·카드 바탕(bg-white를 대신함),
+   * primary·on-primary는 주요 버튼의 면과 그 위의 글자, scrim은 서랍 뒤의 막입니다.
+   */
+  --color-panel: #ffffff;
+  --color-primary: #0b5f6e;
+  --color-on-primary: #ffffff;
+  --color-scrim: rgb(15 23 42 / 0.25);
+
   --font-sans:
     "Pretendard Variable", "Pretendard", system-ui, -apple-system,
     "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
@@ -34,6 +44,52 @@
   --font-mono:
     "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular,
     Menlo, Consolas, monospace;
+}
+
+/*
+ * 어두운 화면입니다(design.md 12장 '다크 모드', docs/guides/T33.md '다크 색'). <html data-theme="dark">일 때만
+ * 위 @theme의 색 변수를 덮어씁니다. 코랄(#ff7a59)과 위험 배지의 글자(critical-ink)는 밝은 화면과 같습니다.
+ * Tailwind의 text-slate-400~900은 클래스를 바꾸지 않고 변수만 뒤집어 씁니다(결정 5).
+ * 값을 고치면 theme/palette.test.ts가 글자 대비가 4.5:1 아래로 떨어지는지 봅니다.
+ */
+:root {
+  color-scheme: light;
+
+  /* uPlot 차트가 canvas에 쓰는 색입니다(결정 10). 같은 이름의 색 변수를 따라가므로 어두울 때 따로 적지 않습니다. */
+  --chart-own: var(--color-glass-cyan);
+  --chart-other: var(--color-neutral-mark);
+  --chart-restart: var(--color-coral);
+  --chart-grid: var(--color-line);
+  --chart-axis: var(--color-slate-500);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --color-paper: #0a191d;
+  --color-panel: #102329;
+  --color-tab: #142b31;
+  --color-line: #25444c;
+  --color-mist: #12414b;
+  --color-deep-teal: #7fd3e3;
+  --color-glass-cyan: #2bb8d0;
+  --color-primary: #0e7a8c;
+  --color-on-primary: #ffffff;
+  --color-scrim: rgb(0 0 0 / 0.55);
+
+  --color-warning-wash: #3a1d15;
+  --color-warning-line: #6b3220;
+  --color-warning-ink: #ff9d82;
+  --color-neutral-wash: #1b2c31;
+  --color-neutral-ink: #a9bcc3;
+  --color-neutral-mark: #5b747c;
+
+  --color-slate-900: #f1f7f8;
+  --color-slate-800: #e3edf0;
+  --color-slate-700: #cddbe0;
+  --color-slate-600: #b0c3ca;
+  --color-slate-500: #8fa5ad;
+  --color-slate-400: #7a919a;
 }
 
 @layer base {

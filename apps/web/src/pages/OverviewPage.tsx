@@ -145,7 +145,7 @@ export function OverviewPage() {
 
       <section
         aria-labelledby="timeline-title"
-        className="rounded-xl border border-line bg-white px-5 py-5"
+        className="rounded-xl border border-line bg-panel px-5 py-5"
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2
@@ -286,7 +286,7 @@ function DeploymentCard({
           },
         ];
   return (
-    <article className="rounded-xl border border-line bg-white px-5 py-4">
+    <article className="rounded-xl border border-line bg-panel px-5 py-4">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <h2 className="flex min-w-0 items-center gap-2 text-base font-semibold text-slate-900">
           <HexagonIcon className="size-4 shrink-0 text-glass-cyan" />
@@ -351,7 +351,7 @@ function DeploymentCard({
                   target: { namespace: kube.namespace, name: kube.name },
                 })
               }
-              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-1 text-[13px] font-medium whitespace-nowrap text-deep-teal hover:bg-mist disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 py-1 text-[13px] font-medium whitespace-nowrap text-deep-teal hover:bg-mist disabled:cursor-not-allowed disabled:opacity-45"
             >
               <ActionIcon action={action} />
               {ACTION_LABEL[action]}

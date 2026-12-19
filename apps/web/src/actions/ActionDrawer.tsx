@@ -95,13 +95,13 @@ export function ActionDrawer({
         aria-label="서랍 닫기"
         tabIndex={-1}
         onClick={running ? undefined : onClose}
-        className="absolute inset-0 h-full w-full cursor-default bg-slate-900/25"
+        className="absolute inset-0 h-full w-full cursor-default bg-scrim"
       />
       <section
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="absolute inset-y-0 right-0 flex w-full flex-col bg-white shadow-2xl sm:w-[460px]"
+        className="absolute inset-y-0 right-0 flex w-full flex-col bg-panel shadow-2xl sm:w-[460px]"
       >
         <header className="flex items-center justify-between gap-3 px-6 pt-6">
           <h2
@@ -190,7 +190,7 @@ export function ActionDrawer({
             <button
               type="button"
               onClick={onClose}
-              className="w-full rounded-lg bg-deep-teal px-4 py-2.5 text-sm font-semibold text-white hover:bg-deep-teal/90"
+              className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-on-primary hover:bg-primary/90"
             >
               닫기
             </button>
@@ -200,7 +200,7 @@ export function ActionDrawer({
                 type="button"
                 onClick={onConfirm}
                 disabled={running || blocked !== undefined}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-deep-teal px-4 py-2.5 text-sm font-semibold text-white hover:bg-deep-teal/90 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-on-primary hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {icon}
                 {running
@@ -213,7 +213,7 @@ export function ActionDrawer({
                 type="button"
                 onClick={onClose}
                 disabled={running}
-                className="w-full rounded-lg border border-line bg-white px-4 py-2.5 text-sm font-medium text-deep-teal hover:bg-mist disabled:cursor-not-allowed disabled:opacity-50"
+                className="w-full rounded-lg border border-line bg-panel px-4 py-2.5 text-sm font-medium text-deep-teal hover:bg-mist disabled:cursor-not-allowed disabled:opacity-50"
               >
                 취소
               </button>
