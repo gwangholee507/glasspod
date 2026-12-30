@@ -407,6 +407,17 @@ export function describeStoreContract(
       expect(stats.actions).toBe(MAX_ACTIONS);
       expect(stats.droppedActions).toBe(3);
     });
+
+    it("does not let an old action stored late push out a newer one", async () => {
+      const store = await create();
+      for (let index = 0; index < MAX_ACTIONS; index += 1) {
+        await store.addAction(actionRecord(100 + index));
+      }
+      await store.addAction(actionRecord(1));
+      const actions = await store.actions();
+      expect(actions).toHaveLength(MAX_ACTIONS);
+      expect(actions[0]?.requestedAt).toBe(100);
+    });
   });
 
   describe(`${label} rule firings`, () => {

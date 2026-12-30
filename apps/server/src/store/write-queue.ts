@@ -61,17 +61,9 @@ export class WriteQueue {
   // 새 쓰기를 받지 않고, 남은 것이 끝나기를 timeoutMs까지 기다립니다.
   async close(timeoutMs: number): Promise<void> {
     this.closed = true;
-    if (this.draining === undefined) {
-      return;
+    if (this.draining !== undefined) {
+      await settleWithin(this.draining, timeoutMs);
     }
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([
-      this.draining,
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, timeoutMs);
-      }),
-    ]);
-    clearTimeout(timer);
   }
 
   private enqueue(job: () => Promise<void>): void {
@@ -106,6 +98,21 @@ export class WriteQueue {
       this.lost = 0;
     }
   }
+}
+
+// 던지지 않는 일이 끝나기를 timeoutMs까지만 기다립니다. 서버가 내려갈 때 씁니다.
+export async function settleWithin(
+  work: Promise<void>,
+  timeoutMs: number,
+): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    work,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, timeoutMs);
+    }),
+  ]);
+  clearTimeout(timer);
 }
 
 // PostgreSQL이 값 때문에 거절한 오류입니다(SQLSTATE 22 데이터 예외, 23 제약 위반).

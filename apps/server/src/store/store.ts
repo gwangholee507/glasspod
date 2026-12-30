@@ -121,7 +121,7 @@ export interface KubeEventRecord {
 }
 
 // 조치 기록입니다(docs/guides/T21.md 결정 3, 10). HTTP 본문과 같은 모양이라 그 타입을 그대로 씁니다.
-// 30분 정리(prune)에서 빠지고, 서버 전체에서 최근 MAX_ACTIONS건만 남깁니다.
+// 30분 정리(prune)에서 빠지고, 서버 전체에서 요청한 시각이 늦은 것부터 MAX_ACTIONS건만 남깁니다.
 export type ActionRecord = ActionItem;
 
 // 조치 기록을 거르는 조건입니다. 둘 다 주면 둘 다 맞는 것만입니다.
@@ -191,6 +191,8 @@ export interface Store {
   addStatusChange(record: StatusChangeRecord): Promise<void>;
   // 같은 Pod에 같은 uid의 기록이 있으면 바꿔 끼웁니다.
   addKubeEvent(record: KubeEventRecord): Promise<void>;
+  // 조치·규칙 기록은 저장소에 닿지 못해도 버리지 않고, 돌아오면 저장합니다(docs/guides/T60.md).
+  // 값 때문에 저장할 수 없을 때만 던집니다.
   addAction(record: ActionRecord): Promise<void>;
   // 남아 있는 조치 기록입니다. 요청한 순서(requestedAt)입니다.
   actions(query?: ActionQuery): Promise<ActionRecord[]>;

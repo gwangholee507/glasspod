@@ -5,6 +5,8 @@ import type { PodRef } from "@glasspod/protocol";
 import pg from "pg";
 import { log } from "../log.js";
 import { podKey, podLabel } from "../pod-key.js";
+import { HeldRecords } from "./held-records.js";
+import { matchesAction, matchesRuleFiring } from "./query.js";
 import {
   MAX_ACTIONS,
   MAX_CONNECTIONS_PER_POD,
@@ -30,7 +32,7 @@ import type {
   Store,
   StoreStats,
 } from "./store.js";
-import { WriteQueue } from "./write-queue.js";
+import { settleWithin, WriteQueue } from "./write-queue.js";
 
 // 응답 없는 DB가 API를 붙잡지 않게 두는 시간 제한과, 연결 수입니다(결정 11).
 const CONNECT_TIMEOUT_MS = 5_000;
@@ -38,6 +40,8 @@ const QUERY_TIMEOUT_MS = 5_000;
 const POOL_SIZE = 5;
 // 서버가 내려갈 때 남은 쓰기를 기다리는 시간입니다(결정 15).
 const CLOSE_TIMEOUT_MS = 3_000;
+// 그 뒤 연결을 닫기를 기다리는 시간입니다. 응답 없는 DB에 보낸 질의는 연결을 5초까지 붙잡습니다(docs/guides/T60.md 결정 10).
+const POOL_END_TIMEOUT_MS = 1_000;
 
 // 30분 정리를 하는 테이블입니다. time은 보관 시간을 세는 칸, order는 돌려주는 순서입니다.
 const SERIES = {
@@ -62,7 +66,8 @@ type LimitedKind = Exclude<SeriesKind, "deletions">;
 
 const SERIES_LIST = Object.values(SERIES);
 
-// seq는 넣은 순서입니다. 테이블이 이미 있으면 그대로 둡니다(마이그레이션은 아직 없음, 결정 14).
+// seq는 넣은 순서입니다. 테이블이 이미 있으면 그대로 두고, 더하기만 하면 되는 것은 IF NOT EXISTS로 더합니다
+// (마이그레이션은 아직 없음, 결정 14). 조치·규칙 기록의 id 인덱스는 T32 테이블에도 붙습니다(docs/guides/T60.md 결정 2).
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS glasspod_metrics (
   seq bigserial PRIMARY KEY,
@@ -125,6 +130,10 @@ CREATE TABLE IF NOT EXISTS glasspod_rule_firings (
   at bigint NOT NULL,
   body jsonb NOT NULL
 );
+CREATE UNIQUE INDEX IF NOT EXISTS glasspod_actions_id
+  ON glasspod_actions ((body->>'id'));
+CREATE UNIQUE INDEX IF NOT EXISTS glasspod_rule_firings_id
+  ON glasspod_rule_firings ((body->>'id'));
 ${SERIES_LIST.map(
   ({ table, time }) => `
 CREATE INDEX IF NOT EXISTS ${table}_pod ON ${table} (namespace, pod, seq);
@@ -136,6 +145,17 @@ export class PostgresStore implements Store {
   readonly kind = "postgres";
   // 지표·event·연결·지워진 Pod·판단 변화·쿠버네티스 Event와 30분 정리가 차례를 기다립니다(결정 8).
   private readonly queue = new WriteQueue();
+  // 저장하지 못한 조치·규칙 기록을 들고 있다가 DB가 돌아오면 다시 씁니다(docs/guides/T60.md).
+  private readonly heldActions = new HeldRecords<ActionRecord>({
+    kind: "actions",
+    limit: MAX_ACTIONS,
+    write: (record) => this.writeAction(record),
+  });
+  private readonly heldRuleFirings = new HeldRecords<RuleFiringRecord>({
+    kind: "ruleFirings",
+    limit: MAX_RULE_FIRINGS,
+    write: (record) => this.writeRuleFiring(record),
+  });
   // 상한을 넘어 지운 수입니다(이 서버 프로세스가 시작된 뒤).
   private readonly dropped: Record<LimitedKind, number> = {
     metrics: 0,
@@ -259,12 +279,41 @@ export class PostgresStore implements Store {
     );
   }
 
-  // 조치 응답이 이 쓰기를 기다리므로 대기열을 거치지 않습니다. 실패하면 던집니다(결정 9).
-  async addAction(record: ActionRecord): Promise<void> {
+  // 조치 응답이 이 쓰기를 기다리므로 대기열을 거치지 않습니다(결정 9).
+  // DB에 닿지 못하면 들고 있다가 나중에 씁니다. 값 때문에 거절되면 던집니다(docs/guides/T60.md 결정 6).
+  addAction(record: ActionRecord): Promise<void> {
+    return this.heldActions.add(record);
+  }
+
+  // DB에서 읽은 것에 아직 저장하지 못한 것을 합칩니다(docs/guides/T60.md 결정 9).
+  async actions(query: ActionQuery = {}): Promise<ActionRecord[]> {
+    const { namespace, pod } = query;
+    // 읽는 사이에 저장되면 양쪽에서 빠질 수 있으므로, 들고 있는 것을 먼저 봅니다.
+    const held = this.heldActions
+      .list()
+      .filter((record) => matchesAction(record, query));
+    const stored = await this.bodies<ActionRecord>(
+      `SELECT body FROM glasspod_actions
+       WHERE ($1::text IS NULL OR namespace = $1)
+         AND ($2::text IS NULL OR (namespace = $2 AND pod = $3))
+       ORDER BY requested_at, seq`,
+      [
+        optionalText(namespace),
+        optionalText(pod?.namespace),
+        optionalText(pod?.name),
+      ],
+    );
+    return mergeHeld(stored, held, (record) => record.requestedAt);
+  }
+
+  // 같은 id가 이미 있으면 넣지 않습니다. 응답을 놓친 앞 시도가 저장됐을 수 있습니다(docs/guides/T60.md 결정 2).
+  // 남기는 것은 요청한 시각이 늦은 것부터입니다. 늦게 저장한 옛 기록이 새 기록을 밀어내지 않습니다(결정 8).
+  private async writeAction(record: ActionRecord): Promise<void> {
     const { target } = record;
     await this.pool.query(
       `INSERT INTO glasspod_actions (namespace, pod, requested_at, body)
-       VALUES ($1, $2, $3, $4)`,
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT ((body->>'id')) DO NOTHING`,
       [
         cleanText(target.namespace),
         target.kind === "pod" ? cleanText(target.name) : null,
@@ -273,8 +322,9 @@ export class PostgresStore implements Store {
       ],
     );
     const result = await this.pool.query(
-      `DELETE FROM glasspod_actions WHERE seq <= (
-         SELECT seq FROM glasspod_actions ORDER BY seq DESC OFFSET $1 LIMIT 1)`,
+      `DELETE FROM glasspod_actions WHERE seq IN (
+         SELECT seq FROM glasspod_actions
+         ORDER BY requested_at DESC, seq DESC OFFSET $1)`,
       [MAX_ACTIONS],
     );
     const over = result.rowCount ?? 0;
@@ -286,27 +336,37 @@ export class PostgresStore implements Store {
     }
   }
 
-  async actions(query: ActionQuery = {}): Promise<ActionRecord[]> {
+  // 조치 기록처럼 바로 쓰고, DB에 닿지 못하면 들고 있습니다.
+  addRuleFiring(record: RuleFiringRecord): Promise<void> {
+    return this.heldRuleFirings.add(record);
+  }
+
+  async ruleFirings(query: RuleFiringQuery = {}): Promise<RuleFiringRecord[]> {
     const { namespace, pod } = query;
-    return this.bodies<ActionRecord>(
-      `SELECT body FROM glasspod_actions
+    const held = this.heldRuleFirings
+      .list()
+      .filter((record) => matchesRuleFiring(record, query));
+    const stored = await this.bodies<RuleFiringRecord>(
+      `SELECT body FROM glasspod_rule_firings
        WHERE ($1::text IS NULL OR namespace = $1)
-         AND ($2::text IS NULL OR (namespace = $2 AND pod = $3))
-       ORDER BY requested_at, seq`,
+         AND ($2::text IS NULL OR (pod_namespace = $2 AND pod = $3))
+       ORDER BY at, seq`,
       [
         optionalText(namespace),
         optionalText(pod?.namespace),
         optionalText(pod?.name),
       ],
     );
+    return mergeHeld(stored, held, (record) => record.at);
   }
 
-  // 조치 기록처럼 바로 씁니다. 남기는 것은 발동한 시각(at)이 늦은 것부터입니다.
-  async addRuleFiring(record: RuleFiringRecord): Promise<void> {
+  // 같은 id는 한 번만 넣고, 발동한 시각(at)이 늦은 것부터 남깁니다.
+  private async writeRuleFiring(record: RuleFiringRecord): Promise<void> {
     await this.pool.query(
       `INSERT INTO glasspod_rule_firings
          (namespace, pod_namespace, pod, at, body)
-       VALUES ($1, $2, $3, $4, $5)`,
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT ((body->>'id')) DO NOTHING`,
       [
         cleanText(record.target.namespace),
         cleanText(record.pod.namespace),
@@ -331,21 +391,6 @@ export class PostgresStore implements Store {
       }
       this.droppedRuleFirings += over;
     }
-  }
-
-  async ruleFirings(query: RuleFiringQuery = {}): Promise<RuleFiringRecord[]> {
-    const { namespace, pod } = query;
-    return this.bodies<RuleFiringRecord>(
-      `SELECT body FROM glasspod_rule_firings
-       WHERE ($1::text IS NULL OR namespace = $1)
-         AND ($2::text IS NULL OR (pod_namespace = $2 AND pod = $3))
-       ORDER BY at, seq`,
-      [
-        optionalText(namespace),
-        optionalText(pod?.namespace),
-        optionalText(pod?.name),
-      ],
-    );
   }
 
   async podRecords(pod: PodRef, since: number): Promise<PodRecords> {
@@ -479,13 +524,18 @@ export class PostgresStore implements Store {
   }
 
   // 남은 쓰기를 마치고 연결을 닫습니다. 기록은 지우지 않습니다.
+  // 서버의 종료 시간 제한(5초) 안에 끝나도록 셋을 함께 기다립니다.
   async close(): Promise<void> {
     if (this.closed) {
       return;
     }
     this.closed = true;
-    await this.queue.close(CLOSE_TIMEOUT_MS);
-    await this.pool.end();
+    await Promise.all([
+      this.queue.close(CLOSE_TIMEOUT_MS),
+      this.heldActions.close(CLOSE_TIMEOUT_MS),
+      this.heldRuleFirings.close(CLOSE_TIMEOUT_MS),
+    ]);
+    await settleWithin(this.pool.end(), POOL_END_TIMEOUT_MS);
   }
 
   private async bodies<T>(sql: string, values: unknown[]): Promise<T[]> {
@@ -540,6 +590,19 @@ export class PostgresStore implements Store {
       log.warn("records dropped", { pod: podLabel(pod), kind, limit });
     }
   }
+}
+
+// DB의 기록에 아직 저장하지 못한 기록을 더해 시각 순으로 돌려줍니다. 같은 id는 DB의 것만 남깁니다.
+function mergeHeld<T extends { id: string }>(
+  stored: T[],
+  held: T[],
+  timeOf: (record: T) => number,
+): T[] {
+  const ids = new Set(stored.map((record) => record.id));
+  const missing = held.filter((record) => !ids.has(record.id));
+  return missing.length === 0
+    ? stored
+    : [...stored, ...missing].sort((a, b) => timeOf(a) - timeOf(b));
 }
 
 // 로그에 쓸 접속 위치입니다. 사용자와 비밀번호는 넣지 않습니다.

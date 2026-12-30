@@ -12,6 +12,7 @@ import {
   MAX_RULE_FIRINGS,
   MAX_STATUS_CHANGES_PER_POD,
 } from "./store.js";
+import { matchesAction, matchesRuleFiring } from "./query.js";
 import type {
   ActionQuery,
   ActionRecord,
@@ -118,12 +119,15 @@ export class MemoryStore implements Store {
   }
 
   async addAction(record: ActionRecord): Promise<void> {
-    this.actionRecords.push(record);
-    const over = this.actionRecords.length - MAX_ACTIONS;
-    if (over <= 0) {
+    const over = insertByTime(
+      this.actionRecords,
+      record,
+      (item) => item.requestedAt,
+      MAX_ACTIONS,
+    );
+    if (over === 0) {
       return;
     }
-    this.actionRecords.splice(0, over);
     if (this.droppedActions === 0) {
       log.warn("records dropped", { kind: "actions", limit: MAX_ACTIONS });
     }
@@ -131,35 +135,19 @@ export class MemoryStore implements Store {
   }
 
   async actions(query: ActionQuery = {}): Promise<ActionRecord[]> {
-    const { namespace, pod } = query;
-    return this.actionRecords
-      .filter(
-        (record) =>
-          (namespace === undefined || record.target.namespace === namespace) &&
-          // Pod를 주면 그 Pod가 대상인 조치만입니다. 스케일 조정(Deployment 대상)은 뺍니다(docs/guides/T24.md 결정 14).
-          (pod === undefined ||
-            (record.target.kind === "pod" &&
-              record.target.namespace === pod.namespace &&
-              record.target.name === pod.name)),
-      )
-      .sort((a, b) => a.requestedAt - b.requestedAt);
+    return this.actionRecords.filter((record) => matchesAction(record, query));
   }
 
   async addRuleFiring(record: RuleFiringRecord): Promise<void> {
-    const records = this.ruleFiringRecords;
-    let index = records.length;
-    while (
-      index > 0 &&
-      (records[index - 1] as RuleFiringRecord).at > record.at
-    ) {
-      index -= 1;
-    }
-    records.splice(index, 0, record);
-    const over = records.length - MAX_RULE_FIRINGS;
-    if (over <= 0) {
+    const over = insertByTime(
+      this.ruleFiringRecords,
+      record,
+      (item) => item.at,
+      MAX_RULE_FIRINGS,
+    );
+    if (over === 0) {
       return;
     }
-    records.splice(0, over);
     if (this.droppedRuleFirings === 0) {
       log.warn("records dropped", {
         kind: "ruleFirings",
@@ -170,13 +158,8 @@ export class MemoryStore implements Store {
   }
 
   async ruleFirings(query: RuleFiringQuery = {}): Promise<RuleFiringRecord[]> {
-    const { namespace, pod } = query;
-    return this.ruleFiringRecords.filter(
-      (record) =>
-        (namespace === undefined || record.target.namespace === namespace) &&
-        (pod === undefined ||
-          (record.pod.namespace === pod.namespace &&
-            record.pod.name === pod.name)),
+    return this.ruleFiringRecords.filter((record) =>
+      matchesRuleFiring(record, query),
     );
   }
 
@@ -339,6 +322,24 @@ export class MemoryStore implements Store {
       log.warn("records dropped", { pod: podLabel(bucket.pod), kind, limit });
     }
   }
+}
+
+// 시각 순으로 든 배열의 제자리에 넣고, limit을 넘으면 이른 것부터 버립니다. 버린 수를 돌려줍니다.
+// 시각이 같으면 넣은 순서입니다.
+function insertByTime<T>(
+  list: T[],
+  record: T,
+  timeOf: (record: T) => number,
+  limit: number,
+): number {
+  let index = list.length;
+  while (index > 0 && timeOf(list[index - 1] as T) > timeOf(record)) {
+    index -= 1;
+  }
+  list.splice(index, 0, record);
+  const over = Math.max(0, list.length - limit);
+  list.splice(0, over);
+  return over;
 }
 
 // 넣은 순서로 든 배열에서 before보다 이른 앞부분을 지웁니다.
