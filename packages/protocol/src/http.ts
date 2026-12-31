@@ -347,7 +347,7 @@ export interface MetricSeriesBody {
   // (docs/guides/T46.md 결정 2).
   staleAfterMs: number;
   metrics: SeriesMetric[];
-  // 이 Pod가 맨 앞, 그 뒤 같은 Deployment의 다른 Pod(이름순, 10개까지)입니다.
+  // 이 Pod가 맨 앞, 그 뒤 같은 Deployment의 다른 Pod(쿠버네티스에서 지워진 Pod는 뺌, 이름순, 10개까지)입니다.
   pods: PodMetricSeries[];
 }
 

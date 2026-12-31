@@ -347,7 +347,14 @@ export function parseMetricsQuery(value: unknown): MetricsQuery {
   return { ok: true, names };
 }
 
+// 쿠버네티스에서 이미 지워져 '종료됨'으로만 남은 Pod입니다. 지우는 중(terminating)인 Pod는 들지 않습니다.
+// 화면의 isDeleted(apps/web/src/view/podView.ts)와 같은 기준입니다.
+function isDeleted(item: PodItem): boolean {
+  return item.status === "terminated" && item.reason === "deleted";
+}
+
 // 그래프에 함께 그릴 Pod입니다. 이 Pod가 맨 앞, 그 뒤 같은 namespace·Deployment의 다른 Pod를 이름순으로 10개까지.
+// 다른 Pod 가운데 지워진 Pod는 자르기 전에 뺍니다. 살아 있는 Pod의 자리를 차지하지 않게 합니다(docs/guides/T61.md).
 export function seriesPods(item: PodItem, items: readonly PodItem[]): PodRef[] {
   // 트래픽에서 뺀 Pod는 Deployment가 놓아주므로 원래 Deployment의 Pod와 견줍니다(docs/guides/T23.md 결정 13).
   const deployment = item.deployment ?? item.kube?.isolation?.deployment;
@@ -359,7 +366,8 @@ export function seriesPods(item: PodItem, items: readonly PodItem[]): PodRef[] {
             (other) =>
               other.pod.namespace === item.pod.namespace &&
               other.pod.name !== item.pod.name &&
-              other.deployment === deployment,
+              other.deployment === deployment &&
+              !isDeleted(other),
           )
           .map((other) => other.pod)
           .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))

@@ -575,6 +575,15 @@ describe("seriesPods", () => {
     );
   }
 
+  function ended(name: string, reason: "deleted" | "terminating") {
+    return {
+      ...listItem(name, "orders"),
+      status: "terminated" as const,
+      severity: "none" as const,
+      reason,
+    };
+  }
+
   it("puts the pod first and then pods of the same deployment by name", () => {
     const item = listItem("orders-b", "orders");
     const items = [
@@ -604,6 +613,32 @@ describe("seriesPods", () => {
     expect(seriesPods(item, [item, ...many])).toHaveLength(
       MAX_SERIES_SIBLINGS + 1,
     );
+  });
+
+  it("leaves out deleted siblings before capping", () => {
+    // 지워진 Pod의 이름이 앞서므로, 자른 뒤에 빼면 살아 있는 Pod가 빠집니다.
+    const deleted = ["orders-a1", "orders-a2", "orders-a3"].map((name) =>
+      ended(name, "deleted"),
+    );
+    const live = Array.from({ length: MAX_SERIES_SIBLINGS }, (_, index) =>
+      listItem(`orders-b${index}`, "orders"),
+    );
+    const item = listItem("orders-c", "orders");
+    expect(
+      seriesPods(item, [...deleted, ...live, item]).map((pod) => pod.name),
+    ).toEqual(["orders-c", ...live.map((other) => other.pod.name)]);
+  });
+
+  it("keeps terminating siblings and a deleted pod's own line", () => {
+    const own = ended("orders-a", "deleted");
+    expect(
+      seriesPods(own, [
+        own,
+        ended("orders-b", "deleted"),
+        ended("orders-c", "terminating"),
+        listItem("orders-d", "orders"),
+      ]).map((pod) => pod.name),
+    ).toEqual(["orders-a", "orders-c", "orders-d"]);
   });
 
   it("compares an isolated pod with its original deployment", () => {
