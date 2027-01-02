@@ -58,7 +58,7 @@ Glasspod는 **컨테이너 안의 앱이 실제로 어떻게 돌고 있는지 �
 | 연결 방식 | WebSocket, 메시지는 JSON | 초안 |
 | 메시지 형식 | 7장의 프로토콜 v1 | 초안 |
 | 스키마와 타입 | JSON Schema(draft-07) 파일이 기준. json-schema-to-typescript로 TypeScript 타입을 만들고(생성한 파일은 커밋), Ajv로 검증. 자세한 내용은 `docs/guides/T02.md` | 확정 (2026-11-08) |
-| 두 번째 SDK | Java SDK와 Spring Boot starter(`packages/sdk-java`). 코어 `glasspod-sdk`는 실행 의존성이 없고(JDK 내장 `WebSocket`, JSON 직접 작성·해석), `glasspod-spring-boot-starter`가 Spring MVC의 요청과 컨트롤러 예외를 모음. Maven, Spring Boot 4.2.0, Java 17 바이트코드. 지표 이름은 뜻이 같은 것만 Node와 함께 쓰고 `runtime.event_loop.*`는 보내지 않음. 서버·화면·프로토콜은 바꾸지 않음. 자세한 내용은 `docs/guides/T31.md` | 확정 (2026-12-08) |
+| 두 번째 SDK | Java SDK와 Spring Boot starter(`packages/sdk-java`). 코어 `glasspod-sdk`는 실행 의존성이 없고(JDK 내장 `WebSocket`, JSON 직접 작성·해석), `glasspod-spring-boot-starter`가 Spring MVC의 요청과 컨트롤러 예외를 모음. Maven, Spring Boot 4.2.1(T66), Java 17 바이트코드. 지표 이름은 뜻이 같은 것만 Node와 함께 쓰고 `runtime.event_loop.*`는 보내지 않음. 서버·화면·프로토콜은 바꾸지 않음. 자세한 내용은 `docs/guides/T31.md` | 확정 (2026-12-08) |
 | Java 데모 앱 | Node 데모와 같은 주문 앱(`packages/sdk-java/demo`)에 바쁜 요청 스레드 수 `app.threads.busy`를 더함. 관리 포트의 API로 느려짐, 요청 스레드 고갈, 예외 폭주, 크래시 두 종류, 메모리 증가를 켜고 끔. 매니페스트 `deploy/demo-java/`는 확인할 때만 띄움. 자세한 내용은 `docs/guides/T39.md` | 확정 (2026-12-09) |
 | 서버 | Node.js + TypeScript, Express + `ws` | 확정 (2026-11-05) |
 | 서버 설정과 로그 | 설정은 환경변수(`GLASSPOD_PORT` 등)로 받고 없으면 기본값을 씀. 로그는 한 줄 텍스트(`console`). 연결 규칙은 `docs/guides/T03.md` | 확정 (2026-11-08) |
